@@ -1,0 +1,15 @@
+<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SFGB Admin</title>
+<style>body{font-family:system-ui;background:#0f172a;color:#e2e8f0;margin:0;padding:14px;max-width:520px;margin:auto}input,button,select{width:100%;padding:11px;margin:4px 0;border-radius:9px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:16px}button{background:#22c55e;color:#04210f;font-weight:700;border:0}.c{background:#1e293b;border-radius:12px;padding:12px;margin:10px 0}.r{border-bottom:1px solid #334155;padding:8px 0}</style></head><body>
+<h2>🛠 SFGB অ্যাডমিন</h2><div class="c"><input id="k" type="password" placeholder="অ্যাডমিন কী"><button onclick="load()">খুলুন</button></div><div id="o"></div>
+<script>
+const K=()=>localStorage.sfa||$("k").value;function $(i){return document.getElementById(i)}
+async function a(p,b){const r=await fetch("/api/admin/"+p,{method:b?"POST":"GET",headers:{"content-type":"application/json","x-admin-key":K()},body:b?JSON.stringify(b):undefined});return r.json()}
+async function load(){const s=await a("stats");if(!s.ok){localStorage.removeItem("sfa");return $("o").innerHTML="<div class=c>"+s.error+"</div>"}localStorage.sfa=K();const w=await a("wd");
+$("o").innerHTML=`<div class=c>👥 ইউজার: ${s.users}<br>💳 ইউজারদের পাওনা: ৳${s.owed}<br>📅 আজ খরচ: ৳${s.today_spent} / ৳${s.settings.daily_budget}<br>⏳ পেন্ডিং উইথড্র: ${s.pending_wd}</div>
+<div class=c><b>উইথড্র</b>${w.list.map(x=>`<div class=r>#${x.id} ${x.uname} ৳${x.amt} (ফি ${x.fee}) ${x.method} ${x.num}<br><button onclick="act(${x.id},'pay')">✅ Paid</button><button onclick="act(${x.id},'rej')" style="background:#ef4444">❌ Reject</button></div>`).join("")||"নেই"}</div>
+<div class=c><b>সেটিংস</b>${Object.entries(s.settings).map(([k,v])=>`<div class=r>${k}: <input id="v_${k}" value="${v}"><button onclick="sv('${k}')">সেভ</button></div>`).join("")}</div>
+<div class=c><b>ব্যালেন্স সমন্বয়</b><input id=bu placeholder=ইউজারনেম><input id=ba placeholder="50 বা -50"><button onclick="ab()">করুন</button><b>ব্যান/আনব্যান</b><button onclick="bn(1)">ব্যান</button><button onclick="bn(0)">আনব্যান (উপরের ইউজারনেম)</button></div>`}
+async function act(id,x){await a("wdact",{id,act:x});load()}async function sv(k){await a("set",{k,v:$("v_"+k).value});load()}
+async function ab(){await a("addbal",{uname:$("bu").value,amt:$("ba").value});load()}async function bn(o){await a("ban",{uname:$("bu").value,on:o});alert("হয়েছে")}
+if(localStorage.sfa)load();
+</script></body></html>
