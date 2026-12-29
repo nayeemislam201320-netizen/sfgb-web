@@ -1,50 +1,83 @@
-<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Smart Future Global Business</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding-bottom:70px}
-.w{max-width:480px;margin:auto;padding:14px}h2{margin:6px 0 12px}
-.c{background:#1e293b;border-radius:14px;padding:14px;margin:10px 0}
-input,select,button{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:16px;margin:5px 0}
-button{background:#22c55e;color:#04210f;font-weight:700;border:0}button.s{background:#334155;color:#e2e8f0}
-.bal{font-size:32px;font-weight:800;color:#22c55e}.m{color:#94a3b8;font-size:13px}.e{color:#f87171}.o{color:#4ade80}
-nav{position:fixed;bottom:0;left:0;right:0;background:#1e293b;display:flex}nav a{flex:1;text-align:center;padding:12px 2px;font-size:13px;color:#94a3b8}nav a.on{color:#22c55e}
-.t{background:#0f172a;border-radius:10px;padding:12px;margin:8px 0;user-select:none;-webkit-user-select:none;line-height:1.6}
-.row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #334155}
-</style></head><body><div class="w" id="app"></div><nav id="nav" style="display:none"></nav>
+:root{--g:#0e7c66;--g2:#0a5c4c;--gold:#f5b942;--bg:#f2f7f5;--tx:#0f2a24}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:84px}
+header{position:sticky;top:0;z-index:5;background:linear-gradient(135deg,var(--g),var(--g2));color:#fff;padding:12px 14px;display:flex;align-items:center;gap:10px}
+.logo{width:38px;height:38px;border-radius:12px;background:var(--gold);color:#0a3b30;font-weight:900;display:grid;place-items:center;font-size:17px}
+header b{flex:1;font-size:16px;line-height:1.15}header small{display:block;font-weight:400;opacity:.8;font-size:11px}
+.bell{position:relative;background:rgba(255,255,255,.15);border:0;color:#fff;border-radius:12px;width:40px;height:40px;font-size:19px}
+.bell i{position:absolute;top:-4px;right:-4px;background:#ef4444;color:#fff;font-size:11px;font-style:normal;border-radius:10px;padding:1px 5px}
+.w{max-width:520px;margin:auto;padding:12px}
+.bn{position:relative;border-radius:18px;overflow:hidden;box-shadow:0 6px 18px rgba(0,0,0,.12);aspect-ratio:16/9;background:#cfe6df}
+.bn a,.bn div.s{position:absolute;inset:0;opacity:0;transition:opacity .6s}.bn .on{opacity:1}.bn img{width:100%;height:100%;object-fit:cover;display:block}
+.dots{position:absolute;bottom:6px;left:0;right:0;text-align:center}.dots span{display:inline-block;width:7px;height:7px;border-radius:50%;background:#fff8;margin:0 3px}.dots .on{background:#fff}
+.card{background:#fff;border-radius:18px;padding:14px;margin:12px 0;box-shadow:0 2px 10px rgba(14,124,102,.08)}
+.bal{background:linear-gradient(135deg,var(--g),#16a085);color:#fff}.bal .n{font-size:34px;font-weight:800}.bal .m{opacity:.85}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;text-align:center}
+.grid a{display:block;text-decoration:none;color:var(--tx);font-size:12px}.grid a span{display:grid;place-items:center;width:56px;height:56px;margin:0 auto 5px;border-radius:18px;background:#e7f4f0;font-size:26px}
+input,select,button{width:100%;padding:13px;border-radius:12px;border:1px solid #cfe0db;font-size:16px;margin:5px 0;background:#fff;color:var(--tx)}
+button{background:var(--g);color:#fff;border:0;font-weight:700}button.s{background:#e7f4f0;color:var(--g2)}button.gold{background:var(--gold);color:#3b2a00}
+.m{color:#64807a;font-size:13px}.e{color:#dc2626}.o{color:#15803d}h2{margin:6px 0}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;box-shadow:0 -4px 16px rgba(0,0,0,.08);padding-bottom:env(safe-area-inset-bottom)}
+nav a{flex:1;text-align:center;padding:9px 2px;font-size:12px;color:#7a948e;text-decoration:none}nav a.on{color:var(--g)}nav a b{display:block;font-size:21px}
+.t{background:#eef6f3;border-radius:12px;padding:12px;margin:8px 0;user-select:none;-webkit-user-select:none;line-height:1.6}
+.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #e3eeea}
+.stat{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stat div{background:#eef6f3;border-radius:14px;padding:12px;text-align:center}.stat b{font-size:22px;display:block;color:var(--g2)}
+.soc{display:flex;gap:10px;justify-content:space-around}.soc a{width:60px;height:60px;border-radius:18px;background:#e7f4f0;display:grid;place-items:center;font-size:12px;text-decoration:none;color:var(--g2);font-weight:700}
+.mo{position:fixed;inset:0;background:#0009;z-index:20;display:none;align-items:center;justify-content:center;padding:20px}.mo.show{display:flex}
+.mb{background:#fff;border-radius:20px;padding:18px;max-width:420px;width:100%;max-height:80vh;overflow:auto}.mb h3{margin:0 0 8px}
+.nt{padding:10px 0;border-bottom:1px solid #e3eeea;white-space:pre-wrap}.nt small{color:#64807a;display:block}
+</style></head><body>
+<header><div class="logo">SF</div><b>Smart Future<small>Global Business</small></b><button class="bell" id="bell" style="display:none">🔔<i id="bc"></i></button></header>
+<div class="w" id="app"></div><nav id="nav" style="display:none"></nav>
+<div class="mo" id="mo"><div class="mb"><h3>📢 নোটিশ</h3><div id="mn"></div><button id="mc">বুঝেছি</button></div></div>
 <script>
-const $=s=>document.querySelector(s);let T=localStorage.sfgb||"",ME=null,tab="home";
-async function api(p,m="GET",b){const r=await fetch("/api/"+p,{method:m,headers:{"content-type":"application/json",authorization:"Bearer "+T},body:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({ok:false,error:"নেটওয়ার্ক সমস্যা"}));if(r.status==401&&p!="login"){T="";localStorage.removeItem("sfgb");ME=null;}return j}
-const A=$("#app"),N=$("#nav");
-const q=new URLSearchParams(location.search);
-function auth(mode="login"){N.style.display="none";const reg=mode=="reg";A.innerHTML=`<h2>🌟 Smart Future Global Business</h2><div class="c"><b>${reg?"নতুন অ্যাকাউন্ট":"লগইন"}</b>
+const $=s=>document.querySelector(s);let T=localStorage.sfgb||"",ME=null,HOME=null,tab="home",bt;
+async function api(p,m="GET",b){const r=await fetch("/api/"+p,{method:m,headers:{"content-type":"application/json",authorization:"Bearer "+T},body:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({ok:false,error:"নেটওয়ার্ক সমস্যা"}));if(r.status==401&&p!="login"){T="";localStorage.removeItem("sfgb");}return j}
+const A=$("#app"),N=$("#nav"),q=new URLSearchParams(location.search);
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function notices(force){const l=HOME&&HOME.notices||[];if(!l.length)return;$("#mn").innerHTML=l.map(n=>`<div class="nt">${esc(n.txt)}<small>${new Date(n.created).toLocaleDateString("bn-BD")}</small></div>`).join("");$("#mo").classList.add("show");localStorage.seen=l[0].id}
+$("#mc").onclick=()=>$("#mo").classList.remove("show");$("#bell").onclick=()=>notices(1);
+function banner(){const b=HOME&&HOME.banners||[];if(!b.length)return"";return`<div class="bn" id="bn">${b.map((x,i)=>{const im=`<img src="${x.img}" alt="${esc(x.title||"")}">`;return x.link?`<a href="${esc(x.link)}" target="_blank" class="${i?"":"on"}">${im}</a>`:`<div class="s ${i?"":"on"}">${im}</div>`}).join("")}<div class="dots">${b.map((_,i)=>`<span class="${i?"":"on"}"></span>`).join("")}</div></div>`}
+function slide(){clearInterval(bt);const e=$("#bn");if(!e)return;const s=[...e.querySelectorAll("a,div.s")],d=[...e.querySelectorAll(".dots span")];if(s.length<2)return;let i=0;bt=setInterval(()=>{s[i].classList.remove("on");d[i].classList.remove("on");i=(i+1)%s.length;s[i].classList.add("on");d[i].classList.add("on")},3500)}
+function auth(mode="login"){N.style.display="none";$("#bell").style.display="none";const reg=mode=="reg";A.innerHTML=`${banner()}<div class="card"><b>${reg?"নতুন অ্যাকাউন্ট":"লগইন"}</b>
 ${reg?'<input id="nm" placeholder="আপনার নাম">':''}<input id="un" placeholder="ইউজারনেম (a-z, 0-9, _)" autocapitalize="none"><input id="pw" type="password" placeholder="পাসওয়ার্ড (কমপক্ষে ৬)">
-${reg?'<input id="rf" placeholder="রেফার ইউজারনেম (ঐচ্ছিক)" value="'+(q.get("ref")||"")+'">':''}<button id="go">${reg?"রেজিস্ট্রেশন":"লগইন"}</button><div id="er" class="e"></div>
-<button class="s" id="sw">${reg?"আগে থেকেই অ্যাকাউন্ট আছে? লগইন":"নতুন অ্যাকাউন্ট খুলুন"}</button></div>`;
+${reg?'<input id="rf" placeholder="রেফার ইউজারনেম (ঐচ্ছিক)" value="'+esc(q.get("ref")||"")+'">':''}<button id="go">${reg?"রেজিস্ট্রেশন":"লগইন"}</button><div id="er" class="e"></div>
+<button class="s" id="sw">${reg?"আগে থেকেই অ্যাকাউন্ট আছে? লগইন":"নতুন অ্যাকাউন্ট খুলুন"}</button></div>`;slide();
 $("#sw").onclick=()=>auth(reg?"login":"reg");
 $("#go").onclick=async()=>{const u=$("#un").value,p=$("#pw").value;let r;
 if(reg){r=await api("register","POST",{name:$("#nm").value,uname:u,pw:p,ref:$("#rf").value});if(!r.ok)return $("#er").textContent=r.error}
 r=await api("login","POST",{uname:u,pw:p});if(!r.ok)return $("#er").textContent=r.error;T=r.token;localStorage.sfgb=T;boot()}}
-async function boot(){if(!T)return auth();const r=await api("me");if(!r.ok)return auth();ME=r;show(tab)}
-function nav(){N.style.display="flex";const t=[["home","🏠","হোম"],["typing","⌨️","টাইপিং"],["quiz","❓","কুইজ"],["wd","💸","উইথড্র"],["top","🏆","টপ"]];
-N.innerHTML=t.map(x=>`<a href="#" data-t="${x[0]}" class="${tab==x[0]?"on":""}">${x[1]}<br>${x[2]}</a>`).join("");
+async function boot(){HOME=await api("home");if(!T)return auth();const r=await api("me");if(!r.ok)return auth();ME=r;$("#bell").style.display="";
+const n=(HOME.notices||[]);const unseen=n.filter(x=>x.id>(+localStorage.seen||0)).length;$("#bc").textContent=unseen||"";$("#bc").style.display=unseen?"":"none";
+show(tab);if(unseen&&!window._shown){window._shown=1;notices()}}
+function nav(){N.style.display="flex";const t=[["home","🏠","হোম"],["work","💼","কাজ"],["wd","💳","ওয়ালেট"],["ref","👥","রেফার"],["more","☰","আরও"]];
+N.innerHTML=t.map(x=>`<a href="#" data-t="${x[0]}" class="${tab==x[0]?"on":""}"><b>${x[1]}</b>${x[2]}</a>`).join("");
 N.querySelectorAll("a").forEach(a=>a.onclick=e=>{e.preventDefault();show(a.dataset.t)})}
-async function show(t){tab=t;nav();const r=await api("me");if(!r.ok)return auth();ME=r;const u=r.user,s=r.s;
-if(t=="home"){A.innerHTML=`<h2>স্বাগতম, ${u.name}</h2><div class="c"><div class="m">ব্যালেন্স</div><div class="bal">৳${u.bal.toFixed(2)}</div><div class="m">মোট আয়: ৳${u.earned.toFixed(2)}</div></div>
-<div class="c">আজ বাকি: ⌨️ টাইপিং ${r.left.typing} টি · ❓ কুইজ ${r.left.quiz} টি<br><span class="m">টাইপিং ৳${s.reward_typing} · কুইজ ৳${s.reward_quiz} প্রতিটি</span></div>
-${r.budget_open?"":'<div class="c e">আজকের মোট বাজেট শেষ, কাল আবার আসুন।</div>'}
-<div class="c"><b>👥 রেফার</b><div class="m">আপনার লিংক:<br>${location.origin}/app/?ref=${u.uname}</div></div><button class="s" id="lo">লগআউট</button>`;
-$("#lo").onclick=()=>{T="";localStorage.removeItem("sfgb");auth()}}
-if(t=="typing"){const k=await api("task/typing");if(!k.ok)return A.innerHTML=`<h2>⌨️ টাইপিং</h2><div class="c e">${k.error}</div>`;
-A.innerHTML=`<h2>⌨️ টাইপিং (৳${k.reward})</h2><div class="c">নিচের লেখাটি হুবহু টাইপ করুন (কপি-পেস্ট চলবে না):<div class="t">${k.text}</div><input id="ty" autocomplete="off"><button id="sb">জমা দিন</button><div id="er"></div></div>`;
+async function show(t){tab=t;nav();const r=await api("me");if(!r.ok)return auth();ME=r;const u=r.user,s=r.s;clearInterval(bt);
+if(t=="home"){A.innerHTML=`${banner()}<div class="card bal"><div class="m">স্বাগতম, ${esc(u.name)}</div><div class="n">৳${u.bal.toFixed(2)}</div><div class="m">মোট আয়: ৳${u.earned.toFixed(2)}</div></div>
+<div class="card"><div class="grid"><a href="#" data-g="typing"><span>⌨️</span>টাইপিং</a><a href="#" data-g="quiz"><span>❓</span>কুইজ</a><a href="#" data-g="wd"><span>💸</span>উইথড্র</a><a href="#" data-g="ref"><span>👥</span>রেফার</a><a href="#" data-g="top"><span>🏆</span>লিডার</a><a href="#" data-g="soc"><span>📣</span>কমিউনিটি</a><a href="#" data-g="help"><span>🎧</span>সাপোর্ট</a><a href="#" data-g="notice"><span>🔔</span>নোটিশ</a></div></div>
+<div class="card">আজ বাকি: ⌨️ ${r.left.typing} · ❓ ${r.left.quiz}<br><span class="m">টাইপিং ৳${s.reward_typing} · কুইজ ৳${s.reward_quiz} প্রতিটি</span></div>${r.budget_open?"":'<div class="card e">আজকের মোট বাজেট শেষ, কাল আবার আসুন।</div>'}`;slide();
+A.querySelectorAll("[data-g]").forEach(a=>a.onclick=e=>{e.preventDefault();const g=a.dataset.g;g=="notice"?notices(1):show(g=="wd"?"wd":g=="ref"?"ref":g=="top"?"top":g=="soc"||g=="help"?"more":g)})}
+if(t=="work"){A.innerHTML=`<h2>💼 কাজ</h2><div class="card"><button id="a1">⌨️ টাইপিং জব (বাকি ${r.left.typing})</button><button id="a2">❓ কুইজ জব (বাকি ${r.left.quiz})</button></div>`;$("#a1").onclick=()=>show("typing");$("#a2").onclick=()=>show("quiz")}
+if(t=="typing"){const k=await api("task/typing");if(!k.ok)return A.innerHTML=`<h2>⌨️ টাইপিং</h2><div class="card e">${k.error}</div>`;
+A.innerHTML=`<h2>⌨️ টাইপিং (৳${k.reward})</h2><div class="card">নিচের লেখাটি হুবহু টাইপ করুন (কপি-পেস্ট চলবে না):<div class="t">${esc(k.text)}</div><input id="ty" autocomplete="off"><button id="sb">জমা দিন</button><div id="er"></div></div>`;
 $("#ty").onpaste=e=>e.preventDefault();
 $("#sb").onclick=async()=>{const x=await api("task/typing","POST",{id:k.id,text:$("#ty").value});$("#er").innerHTML=x.ok?`<span class="o">✅ +৳${x.got} যোগ হয়েছে</span>`:`<span class="e">${x.error}</span>`;setTimeout(()=>show("typing"),1800)}}
-if(t=="quiz"){const k=await api("task/quiz");if(!k.ok)return A.innerHTML=`<h2>❓ কুইজ</h2><div class="c e">${k.error}</div>`;
-A.innerHTML=`<h2>❓ কুইজ (৳${k.reward})</h2><div class="c"><b>${k.q}</b>${k.opts.map((o,i)=>`<button class="s" data-i="${i}">${o}</button>`).join("")}<div id="er"></div></div>`;
+if(t=="quiz"){const k=await api("task/quiz");if(!k.ok)return A.innerHTML=`<h2>❓ কুইজ</h2><div class="card e">${k.error}</div>`;
+A.innerHTML=`<h2>❓ কুইজ (৳${k.reward})</h2><div class="card"><b>${esc(k.q)}</b>${k.opts.map((o,i)=>`<button class="s" data-i="${i}">${esc(o)}</button>`).join("")}<div id="er"></div></div>`;
 A.querySelectorAll("button[data-i]").forEach(b=>b.onclick=async()=>{const x=await api("task/quiz","POST",{id:k.id,a:b.dataset.i});$("#er").innerHTML=!x.ok?`<span class="e">${x.error}</span>`:x.correct?`<span class="o">✅ সঠিক! +৳${x.got}</span>`:`<span class="e">❌ ভুল উত্তর</span>`;setTimeout(()=>show("quiz"),1600)})}
-if(t=="wd"){const h=await api("wd/list");A.innerHTML=`<h2>💸 উইথড্র</h2><div class="c">ব্যালেন্স: <b>৳${u.bal.toFixed(2)}</b><div class="m">সর্বনিম্ন ৳${s.min_wd} · ফি ${s.wd_fee}%</div>
+if(t=="wd"){const h=await api("wd/list");A.innerHTML=`<h2>💳 ওয়ালেট</h2><div class="card bal"><div class="m">ব্যালেন্স</div><div class="n">৳${u.bal.toFixed(2)}</div></div><div class="card"><b>💸 উইথড্র</b><div class="m">সর্বনিম্ন ৳${s.min_wd} · ফি ${s.wd_fee}%</div>
 <select id="mt"><option>bKash</option><option>Nagad</option><option>Rocket</option></select><input id="nu" placeholder="01XXXXXXXXX" inputmode="numeric"><input id="am" placeholder="পরিমাণ" inputmode="decimal"><button id="sb">আবেদন করুন</button><div id="er"></div></div>
-<div class="c"><b>ইতিহাস</b>${(h.list||[]).map(x=>`<div class="row"><span>৳${x.amt} ${x.method}</span><span>${{pending:"⏳",paid:"✅",rejected:"❌"}[x.st]}</span></div>`).join("")||'<div class="m">কিছু নেই</div>'}</div>`;
+<div class="card"><b>ইতিহাস</b>${(h.list||[]).map(x=>`<div class="row"><span>৳${x.amt} ${x.method}</span><span>${{pending:"⏳",paid:"✅",rejected:"❌"}[x.st]}</span></div>`).join("")||'<div class="m">কিছু নেই</div>'}</div>`;
 $("#sb").onclick=async()=>{const x=await api("withdraw","POST",{method:$("#mt").value,num:$("#nu").value,amt:$("#am").value});$("#er").innerHTML=x.ok?`<span class="o">${x.msg}</span>`:`<span class="e">${x.error}</span>`;if(x.ok)setTimeout(()=>show("wd"),2000)}}
-if(t=="top"){const x=await api("top");A.innerHTML=`<h2>🏆 লিডারবোর্ড</h2><div class="c">${x.list.map((y,i)=>`<div class="row"><span>${i+1}. ${y.name}</span><b>৳${y.earned.toFixed(2)}</b></div>`).join("")||"এখনো কেউ নেই"}</div>`}}
+if(t=="ref"){const link=location.origin+"/app/?ref="+u.uname;A.innerHTML=`<h2>👥 রেফার</h2><div class="card"><div class="stat"><div><b>${r.refs}</b>মোট রেফার</div><div><b>৳${r.ref_earn.toFixed(2)}</b>রেফার আয়</div></div></div>
+<div class="card"><b>আপনার রেফার লিংক</b><div class="t" style="user-select:text">${esc(link)}</div><button id="cp">📋 কপি করুন</button><button class="gold" id="sh">📤 শেয়ার করুন</button><div class="m">বন্ধু রেজিস্ট্রেশন করে প্রথম রিওয়ার্ড পেলে আপনি ৳${s.ref_bonus} পাবেন।</div></div>`;
+$("#cp").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(link);$("#cp").textContent="✅ কপি হয়েছে"};$("#sh").onclick=()=>navigator.share?navigator.share({title:"Smart Future Global Business",url:link}):($("#cp").click())}
+if(t=="top"){const x=await api("top");A.innerHTML=`<h2>🏆 লিডারবোর্ড</h2><div class="card">${x.list.map((y,i)=>`<div class="row"><span>${["🥇","🥈","🥉"][i]||i+1+"."} ${esc(y.name)}</span><b>৳${y.earned.toFixed(2)}</b></div>`).join("")||"এখনো কেউ নেই"}</div>`}
+if(t=="more"){const L=HOME.links||{},ic={tg:"✈️ TG",fb:"📘 FB",yt:"▶️ YT",wa:"💬 WA"};A.innerHTML=`<h2>☰ আরও</h2><div class="card"><b>📣 আমাদের কমিউনিটি</b><br><br><div class="soc">${Object.keys(ic).filter(k=>L[k]).map(k=>`<a href="${esc(L[k])}" target="_blank">${ic[k]}</a>`).join("")||'<span class="m">শীঘ্রই যোগ হবে</span>'}</div></div>
+<div class="card"><b>🎧 সাপোর্ট</b><div class="m">সমস্যা হলে টেলিগ্রামে মেসেজ করুন: @nayeem_SFGB_Official</div><a href="https://t.me/nayeem_SFGB_Official" target="_blank"><button>💬 সাপোর্টে মেসেজ</button></a></div>
+<div class="card"><b>👤 ${esc(u.name)}</b><div class="m">@${esc(u.uname)}</div><button class="s" id="lo">লগআউট</button></div>`;$("#lo").onclick=()=>{T="";localStorage.removeItem("sfgb");auth()}}}
 boot();
 </script></body></html>

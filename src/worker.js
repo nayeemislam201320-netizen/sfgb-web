@@ -43,14 +43,18 @@ let ready = false;
 async function init(db) {
   if (ready) return;
   await db.batch([
-    db.prepare("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, uname TEXT UNIQUE, name TEXT, salt TEXT, pw TEXT, bal REAL DEFAULT 0, earned REAL DEFAULT 0, ref_by INTEGER, banned INTEGER DEFAULT 0, created INTEGER, fails INTEGER DEFAULT 0, lock_until INTEGER DEFAULT 0, ip TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, uname TEXT UNIQUE, name TEXT, salt TEXT, pw TEXT, bal REAL DEFAULT 0, earned REAL DEFAULT 0, ref_by INTEGER, banned INTEGER DEFAULT 0, created INTEGER, fails INTEGER DEFAULT 0, lock_until INTEGER DEFAULT 0, ip TEXT, ref_earn REAL DEFAULT 0)"),
     db.prepare("CREATE TABLE IF NOT EXISTS sess(tok TEXT PRIMARY KEY, uid INTEGER, exp INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, uid INTEGER, kind TEXT, ans TEXT, started INTEGER, done INTEGER DEFAULT 0)"),
     db.prepare("CREATE TABLE IF NOT EXISTS daily(uid INTEGER, d INTEGER, kind TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(uid,d,kind))"),
     db.prepare("CREATE TABLE IF NOT EXISTS spend(d INTEGER PRIMARY KEY, amt REAL DEFAULT 0)"),
     db.prepare("CREATE TABLE IF NOT EXISTS wd(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, amt REAL, fee REAL, method TEXT, num TEXT, st TEXT DEFAULT 'pending', created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, mime TEXT, data TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS banners(id INTEGER PRIMARY KEY AUTOINCREMENT, img TEXT, link TEXT, title TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, txt TEXT, created INTEGER)"),
   ]);
+  try { await db.prepare("ALTER TABLE users ADD COLUMN ref_paid INTEGER DEFAULT 0").run(); } catch (e) {}
   ready = true;
 }
 async function settings(db) {
@@ -78,6 +82,13 @@ async function credit(db, uid, amt, s, kind) {
     db.prepare("UPDATE users SET bal=bal+?, earned=earned+? WHERE id=?").bind(amt, amt, uid),
     db.prepare("INSERT INTO daily(uid,d,kind,n) VALUES(?,?,?,1) ON CONFLICT(uid,d,kind) DO UPDATE SET n=n+1").bind(uid, d, kind),
   ]);
+  const u = await db.prepare("SELECT ref_by, ref_paid FROM users WHERE id=?").bind(uid).first();
+  if (u && u.ref_by && !u.ref_paid && s.ref_bonus > 0) {
+    await db.batch([
+      db.prepare("UPDATE users SET ref_paid=1 WHERE id=?").bind(uid),
+      db.prepare("UPDATE users SET bal=bal+?, earned=earned+?, ref_earn=COALESCE(ref_earn,0)+? WHERE id=?").bind(s.ref_bonus, s.ref_bonus, s.ref_bonus, u.ref_by),
+    ]);
+  }
   return true;
 }
 async function count(db, uid, kind) {
@@ -131,6 +142,19 @@ export default {
         return J({ ok: true, token: tok });
       }
 
+      if (p === "home") {
+        const b = await db.prepare("SELECT id,img,link,title FROM banners ORDER BY id DESC LIMIT 6").all();
+        const n = await db.prepare("SELECT id,txt,created FROM notices ORDER BY id DESC LIMIT 10").all();
+        const l = await db.prepare("SELECT k,v FROM settings WHERE k LIKE 'link_%'").all();
+        const links = {}; for (const x of l.results) links[x.k.slice(5)] = x.v;
+        return J({ ok: true, banners: b.results.map((x) => ({ ...x, img: "/api/img/" + x.img })), notices: n.results, links });
+      }
+      if (p.startsWith("img/")) {
+        const r = await db.prepare("SELECT mime,data FROM media WHERE id=?").bind(p.slice(4)).first();
+        if (!r) return new Response("not found", { status: 404 });
+        const bin = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+        return new Response(bin, { headers: { "content-type": r.mime, "cache-control": "public, max-age=86400" } });
+      }
       if (p.startsWith("admin/")) {
         if (!env.ADMIN_KEY || req.headers.get("x-admin-key") !== env.ADMIN_KEY) return err("অনুমতি নেই।", 403);
         const a = p.slice(6);
@@ -168,6 +192,45 @@ export default {
           await db.prepare("UPDATE users SET banned=? WHERE uname=?").bind(b.on ? 1 : 0, String(b.uname || "").toLowerCase()).run();
           return J({ ok: true });
         }
+        if (a === "banner" && m === "POST") {
+          const b = await body(req);
+          if (!/^image\/(jpeg|png|webp)$/.test(b.mime || "") || !b.data || b.data.length > 900000) return err("ছবি ঠিক নেই বা বেশি বড়।");
+          const id = rnd(8);
+          await db.batch([
+            db.prepare("INSERT INTO media(id,mime,data) VALUES(?,?,?)").bind(id, b.mime, b.data),
+            db.prepare("INSERT INTO banners(img,link,title) VALUES(?,?,?)").bind(id, String(b.link || "").slice(0, 300), String(b.title || "").slice(0, 80)),
+          ]);
+          return J({ ok: true });
+        }
+        if (a === "bannerdel" && m === "POST") {
+          const b = await body(req);
+          const r = await db.prepare("SELECT img FROM banners WHERE id=?").bind(b.id).first();
+          if (r) await db.batch([db.prepare("DELETE FROM banners WHERE id=?").bind(b.id), db.prepare("DELETE FROM media WHERE id=?").bind(r.img)]);
+          return J({ ok: true });
+        }
+        if (a === "notice" && m === "POST") {
+          const b = await body(req);
+          const t = String(b.txt || "").trim().slice(0, 400);
+          if (t.length < 3) return err("নোটিশ লিখুন।");
+          await db.prepare("INSERT INTO notices(txt,created) VALUES(?,?)").bind(t, Date.now()).run();
+          return J({ ok: true });
+        }
+        if (a === "noticedel" && m === "POST") {
+          const b = await body(req);
+          await db.prepare("DELETE FROM notices WHERE id=?").bind(b.id).run();
+          return J({ ok: true });
+        }
+        if (a === "link" && m === "POST") {
+          const b = await body(req);
+          if (!["tg", "fb", "yt", "wa"].includes(b.k)) return err("ভুল নাম।");
+          await db.prepare("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=?").bind("link_" + b.k, String(b.v || ""), String(b.v || "")).run();
+          return J({ ok: true });
+        }
+        if (a === "content") {
+          const bn = await db.prepare("SELECT id,img,title FROM banners ORDER BY id DESC").all();
+          const nt = await db.prepare("SELECT id,txt FROM notices ORDER BY id DESC LIMIT 20").all();
+          return J({ ok: true, banners: bn.results, notices: nt.results });
+        }
         return err("অজানা", 404);
       }
 
@@ -177,7 +240,8 @@ export default {
       if (p === "me") {
         const t = await count(db, u.id, "typing"), q = await count(db, u.id, "quiz");
         const sp = await db.prepare("SELECT amt FROM spend WHERE d=?").bind(day()).first();
-        return J({ ok: true, user: pub(u), s, left: { typing: Math.max(0, s.daily_typing - t), quiz: Math.max(0, s.daily_quiz - q) }, budget_open: (sp ? sp.amt : 0) + 0.01 <= s.daily_budget });
+        const rc = await db.prepare("SELECT COUNT(*) c FROM users WHERE ref_by=?").bind(u.id).first();
+        return J({ ok: true, user: pub(u), refs: rc.c, ref_earn: +(u.ref_earn || 0).toFixed(2), s, left: { typing: Math.max(0, s.daily_typing - t), quiz: Math.max(0, s.daily_quiz - q) }, budget_open: (sp ? sp.amt : 0) + 0.01 <= s.daily_budget });
       }
       if (p === "top") {
         const r = await db.prepare("SELECT name, earned FROM users WHERE banned=0 ORDER BY earned DESC LIMIT 10").all();
