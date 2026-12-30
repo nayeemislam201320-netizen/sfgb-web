@@ -97,6 +97,16 @@ async function init(db) {
     ];
     await db.batch(seed.map((x, i) => db.prepare("INSERT INTO projects(key,emoji,title,descr,rate,fields,note,kind,on_,ord) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(...x, i)));
   }
+  try { await db.prepare("ALTER TABLE users ADD COLUMN avatar TEXT").run(); } catch (e) {}
+  await db.batch([
+    db.prepare("CREATE INDEX IF NOT EXISTS ix_users_ref ON users(ref_by)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS ix_sess_uid ON sess(uid)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS ix_ledger_uid ON ledger(uid,id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS ix_subs_uid ON subs(uid,id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS ix_tickets_uid ON tickets(uid,id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS ix_wd_uid ON wd(uid,id)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS ix_users_earned ON users(earned)"),
+  ]);
   const mg = await db.prepare("SELECT v FROM settings WHERE k='mig1'").first();
   if (!mg) {
     await db.batch([
@@ -117,11 +127,14 @@ async function init(db) {
   }
   ready = true;
 }
+let SC = { t: 0, v: null };
 async function settings(db) {
+  if (SC.v && Date.now() - SC.t < 15000) return { ...SC.v };
   const s = { ...DEF };
   const r = await db.prepare("SELECT k,v FROM settings").all();
   for (const x of r.results) if (x.k in s) s[x.k] = parseFloat(x.v);
-  return s;
+  SC = { t: Date.now(), v: s };
+  return { ...s };
 }
 async function auth(req, db) {
   const t = (req.headers.get("authorization") || "").replace("Bearer ", "");
@@ -130,7 +143,7 @@ async function auth(req, db) {
   return r && !r.banned ? r : null;
 }
 async function body(req) { try { return await req.json(); } catch { return {}; } }
-const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2), rcode: u.rcode, verified: !!u.verified, phone: u.phone || "", email: u.email || "", pm_method: u.pm_method || "", pm_num: u.pm_num || "", created: u.created });
+const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2), rcode: u.rcode, verified: !!u.verified, phone: u.phone || "", email: u.email || "", pm_method: u.pm_method || "", pm_num: u.pm_num || "", created: u.created, avatar: u.avatar ? "/api/img/" + u.avatar : "" });
 const led = (db, uid, amt, kind, note) => db.prepare("INSERT INTO ledger(uid,amt,kind,note,created) VALUES(?,?,?,?,?)").bind(uid, amt, kind, note || "", Date.now());
 const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত", gift: "গিফট কোড", mile: "গিফট বোর্ড", rc: "মোবাইল রিচার্জ", rcr: "রিচার্জ ফেরত" };
 const LINKS = ["tg", "fb", "yt", "wa", "fbg", "tgb", "wab", "proof", "web", "sup"];
@@ -278,6 +291,7 @@ export default {
           const b = await body(req);
           if (!(b.k in DEF) || isNaN(parseFloat(b.v))) return err("ভুল কী/মান।");
           await db.prepare("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=?").bind(b.k, String(b.v), String(b.v)).run();
+          SC.t = 0;
           return J({ ok: true });
         }
         if (a === "addbal" && m === "POST") {
@@ -521,11 +535,24 @@ export default {
       if (!u) return err("আবার লগইন করুন।", 401);
 
       if (p === "me") {
-        const t = await count(db, u.id, "typing"), q = await count(db, u.id, "quiz");
-        const sp = await db.prepare("SELECT amt FROM spend WHERE d=?").bind(day()).first();
-        const rc = await db.prepare("SELECT COUNT(*) c FROM users WHERE ref_by=?").bind(u.id).first();
-        const ap = await db.prepare("SELECT id FROM actreq WHERE uid=? AND st='pending'").bind(u.id).first();
+        const d0 = day();
+        const [d1, d2, d3, d4] = await db.batch([
+          db.prepare("SELECT kind,n FROM daily WHERE uid=? AND d=? AND kind IN ('typing','quiz')").bind(u.id, d0),
+          db.prepare("SELECT amt FROM spend WHERE d=?").bind(d0),
+          db.prepare("SELECT COUNT(*) c FROM users WHERE ref_by=?").bind(u.id),
+          db.prepare("SELECT id FROM actreq WHERE uid=? AND st='pending'").bind(u.id),
+        ]);
+        const dn = (k) => { const x = d1.results.find((y) => y.kind === k); return x ? x.n : 0; };
+        const t = dn("typing"), q = dn("quiz"), sp = d2.results[0], rc = d3.results[0], ap = d4.results[0];
         return J({ ok: true, user: { ...pub(u), active: !!u.active }, act_pending: !!ap, refs: rc.c, ref_earn: +(u.ref_earn || 0).toFixed(2), s, left: { typing: Math.max(0, s.daily_typing - t), quiz: Math.max(0, s.daily_quiz - q) }, budget_open: (sp ? sp.amt : 0) + 0.01 <= s.daily_budget });
+      }
+      if (p === "avatar" && m === "POST") {
+        const b = await body(req);
+        if (!/^image\/(jpeg|png|webp)$/.test(b.mime || "") || !b.data || b.data.length > 200000) return err("ছবি ঠিক নেই বা বেশি বড়।");
+        const id = rnd(8), st = [db.prepare("INSERT INTO media(id,mime,data) VALUES(?,?,?)").bind(id, b.mime, b.data), db.prepare("UPDATE users SET avatar=? WHERE id=?").bind(id, u.id)];
+        if (u.avatar) st.push(db.prepare("DELETE FROM media WHERE id=?").bind(u.avatar));
+        await db.batch(st);
+        return J({ ok: true, msg: "প্রোফাইল ছবি বদলেছে।", avatar: "/api/img/" + id });
       }
       if (p === "profile" && m === "POST") {
         const b = await body(req), nm = String(b.name || "").trim().slice(0, 30);
