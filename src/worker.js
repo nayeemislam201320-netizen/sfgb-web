@@ -28,7 +28,8 @@ const QUIZ = [
   ["বিশ্বের দীর্ঘতম নদী কোনটি?", ["নীল", "পদ্মা", "গঙ্গা", "মেঘনা"], 0],
 ];
 
-const ADMIN_HASHES = ["f4711915ce710dae344968e268bdb9b3ce3d35dd6c44477849dc3b610b09bde5", "be9b11d034fe03dd690d8ec401439d5e859b8c065ef2f61f1ba54a868228d97f"];
+const MASTER_HASHES = ["f4711915ce710dae344968e268bdb9b3ce3d35dd6c44477849dc3b610b09bde5"];
+const SUB_HASHES = ["be9b11d034fe03dd690d8ec401439d5e859b8c065ef2f61f1ba54a868228d97f"];
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const err = (m, s = 400) => J({ ok: false, error: m }, s);
 const day = () => Math.floor((Date.now() + 6 * 3600e3) / 864e5);
@@ -72,6 +73,7 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS miles(id INTEGER PRIMARY KEY AUTOINCREMENT, need INTEGER, amt REAL, title TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS mile_claims(uid INTEGER, mid INTEGER, created INTEGER, PRIMARY KEY(uid,mid))"),
     db.prepare("CREATE TABLE IF NOT EXISTS recharges(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, op TEXT, num TEXT, amt REAL, fee REAL, st TEXT DEFAULT 'pending', created INTEGER)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, hash TEXT UNIQUE, on_ INTEGER DEFAULT 1, created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, title TEXT, descr TEXT, pay TEXT, contact TEXT, st TEXT DEFAULT 'pending', created INTEGER)"),
   ]);
   for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0", "rcode TEXT", "verified INTEGER DEFAULT 0", "phone TEXT", "email TEXT", "pm_method TEXT", "pm_num TEXT"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
@@ -266,14 +268,22 @@ export default {
       }
       if (p.startsWith("admin/")) {
         const ak = req.headers.get("x-admin-key") || "";
-        const okKey = (env.ADMIN_KEY && ak === env.ADMIN_KEY) || (ak && ADMIN_HASHES.includes(hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ak)))));
-        if (!okKey) return err("অনুমতি নেই।", 403);
+        let lvl = 0;
+        if (env.ADMIN_KEY && ak === env.ADMIN_KEY) lvl = 2;
+        else if (ak) {
+          const h = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ak)));
+          if (MASTER_HASHES.includes(h)) lvl = 2;
+          else if (SUB_HASHES.includes(h)) lvl = 1;
+          else if (await db.prepare("SELECT id FROM admins WHERE hash=? AND on_=1").bind(h).first()) lvl = 1;
+        }
+        if (!lvl) return err("অনুমতি নেই।", 403);
         const a = p.slice(6);
+        if (lvl < 2 && ["set", "addbal", "admins", "aadd", "adel"].includes(a)) return err("এটা শুধু মূল অ্যাডমিন পারবেন।", 403);
         if (a === "stats") {
           const u = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(bal),0) b FROM users").first();
           const sp = await db.prepare("SELECT amt FROM spend WHERE d=?").bind(day()).first();
           const w = await db.prepare("SELECT COUNT(*) c FROM wd WHERE st='pending'").first();
-          return J({ ok: true, users: u.c, owed: +u.b.toFixed(2), today_spent: sp ? sp.amt : 0, pending_wd: w.c, settings: s });
+          return J({ ok: true, users: u.c, owed: +u.b.toFixed(2), today_spent: sp ? sp.amt : 0, pending_wd: w.c, settings: s, level: lvl });
         }
         if (a === "wd") {
           const r = await db.prepare("SELECT w.*, u.uname FROM wd w JOIN users u ON u.id=w.uid WHERE st='pending' ORDER BY w.id LIMIT 50").all();
@@ -462,6 +472,25 @@ export default {
         if (a === "reviews") {
           const r = await db.prepare("SELECT r.stars,r.txt,u.uname FROM reviews r JOIN users u ON u.id=r.uid ORDER BY r.created DESC LIMIT 30").all();
           return J({ ok: true, list: r.results });
+        }
+        if (a === "admins") {
+          const r = await db.prepare("SELECT a.id,a.created,u.uname,u.name,u.rcode FROM admins a JOIN users u ON u.id=a.uid WHERE a.on_=1 ORDER BY a.id").all();
+          return J({ ok: true, list: r.results });
+        }
+        if (a === "aadd" && m === "POST") {
+          const b = await body(req), rc = String(b.rcode || "").trim().toLowerCase();
+          const u0 = rc ? await db.prepare("SELECT id,name,uname FROM users WHERE lower(rcode)=? OR uname=?").bind(rc, rc).first() : null;
+          if (!u0) return err("এই রেফার কোডের ইউজার পাওয়া যায়নি।");
+          const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", rb = crypto.getRandomValues(new Uint8Array(16));
+          const key = [...rb].map((x) => AL[x % AL.length]).join("");
+          const h = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+          await db.prepare("INSERT INTO admins(uid,hash,created) VALUES(?,?,?)").bind(u0.id, h, Date.now()).run();
+          return J({ ok: true, key, name: u0.name, uname: u0.uname });
+        }
+        if (a === "adel" && m === "POST") {
+          const b = await body(req);
+          await db.prepare("UPDATE admins SET on_=0 WHERE id=?").bind(b.id).run();
+          return J({ ok: true });
         }
         if (a === "rech") {
           const r = await db.prepare("SELECT r.*, u.uname FROM recharges r JOIN users u ON u.id=r.uid WHERE r.st='pending' ORDER BY r.id LIMIT 50").all();
