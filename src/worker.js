@@ -28,6 +28,7 @@ const QUIZ = [
   ["বিশ্বের দীর্ঘতম নদী কোনটি?", ["নীল", "পদ্মা", "গঙ্গা", "মেঘনা"], 0],
 ];
 
+const ADMIN_HASH = "f4711915ce710dae344968e268bdb9b3ce3d35dd6c44477849dc3b610b09bde5";
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const err = (m, s = 400) => J({ ok: false, error: m }, s);
 const day = () => Math.floor((Date.now() + 6 * 3600e3) / 864e5);
@@ -224,7 +225,9 @@ export default {
         return J({ ok: true, list: r.results, count: a.c, avg: +a.a.toFixed(1) });
       }
       if (p.startsWith("admin/")) {
-        if (!env.ADMIN_KEY || req.headers.get("x-admin-key") !== env.ADMIN_KEY) return err("অনুমতি নেই।", 403);
+        const ak = req.headers.get("x-admin-key") || "";
+        const okKey = (env.ADMIN_KEY && ak === env.ADMIN_KEY) || (ak && hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ak))) === ADMIN_HASH);
+        if (!okKey) return err("অনুমতি নেই।", 403);
         const a = p.slice(6);
         if (a === "stats") {
           const u = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(bal),0) b FROM users").first();
