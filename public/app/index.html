@@ -28,12 +28,17 @@ nav a{flex:1;text-align:center;padding:9px 2px;font-size:12px;color:#7a948e;text
 .mo{position:fixed;inset:0;background:#0009;z-index:20;display:none;align-items:center;justify-content:center;padding:20px}.mo.show{display:flex}
 .mb{background:#fff;border-radius:20px;padding:18px;max-width:420px;width:100%;max-height:80vh;overflow:auto}.mb h3{margin:0 0 8px}
 .nt{padding:10px 0;border-bottom:1px solid #e3eeea;white-space:pre-wrap}.nt small{color:#64807a;display:block}
+.pg{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center}.pg a{display:block;text-decoration:none;color:var(--tx);font-size:12px;position:relative}.pg a span{display:grid;place-items:center;width:58px;height:58px;margin:0 auto 5px;border-radius:18px;background:#e7f4f0;font-size:27px}.pg a.off{opacity:.55}.pg a.off:after{content:"🔒";position:absolute;top:-4px;right:18%;font-size:14px}
+.red{border-top:3px solid #dc2626;background:#fef2f2;color:#b91c1c;font-weight:700;padding:10px;border-radius:0 0 10px 10px;margin:8px 0;word-break:break-all}
+.hero{background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;border-radius:22px;padding:22px;text-align:center}.hero .ic{width:84px;height:84px;margin:0 auto 10px;border-radius:50%;background:#fff3;display:grid;place-items:center;font-size:40px}.hero h3{margin:6px 0 12px}.hero button{background:#f97316}
+.step{display:flex;gap:12px;align-items:flex-start;padding:12px 0}.step i{flex:0 0 42px;height:42px;border-radius:12px;display:grid;place-items:center;font-style:normal;font-size:20px;background:#ede9fe}
+.tk{border:1px solid #e3eeea;border-radius:12px;padding:10px;margin:8px 0}.tk .rp{background:#ecfdf5;border-radius:8px;padding:8px;margin-top:6px}.pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;background:#e7f4f0}
 </style></head><body>
 <header><div class="logo">SF</div><b>Smart Future<small>Global Business</small></b><button class="bell" id="bell" style="display:none">🔔<i id="bc"></i></button></header>
 <div class="w" id="app"></div><nav id="nav" style="display:none"></nav>
 <div class="mo" id="mo"><div class="mb"><h3>📢 নোটিশ</h3><div id="mn"></div><button id="mc">বুঝেছি</button></div></div>
 <script>
-const $=s=>document.querySelector(s);let T=localStorage.sfgb||"",ME=null,HOME=null,tab="home",bt;
+const $=s=>document.querySelector(s);let PR=[],CUR=null,T=localStorage.sfgb||"",ME=null,HOME=null,tab="home",bt;
 async function api(p,m="GET",b){const r=await fetch("/api/"+p,{method:m,headers:{"content-type":"application/json",authorization:"Bearer "+T},body:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({ok:false,error:"নেটওয়ার্ক সমস্যা"}));if(r.status==401&&p!="login"){T="";localStorage.removeItem("sfgb");}return j}
 const A=$("#app"),N=$("#nav"),q=new URLSearchParams(location.search);
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -52,15 +57,34 @@ r=await api("login","POST",{uname:u,pw:p});if(!r.ok)return $("#er").textContent=
 async function boot(){HOME=await api("home");if(!T)return auth();const r=await api("me");if(!r.ok)return auth();ME=r;$("#bell").style.display="";
 const n=(HOME.notices||[]);const unseen=n.filter(x=>x.id>(+localStorage.seen||0)).length;$("#bc").textContent=unseen||"";$("#bc").style.display=unseen?"":"none";
 show(tab);if(unseen&&!window._shown){window._shown=1;notices()}}
+function openP(k){const p=PR.find(x=>x.key==k);if(!p)return;
+if(!p.on)return alert("🔒 "+p.title+"\n\nএই প্রজেক্ট এখন বন্ধ আছে, শীঘ্রই চলে আসবে।");
+if(!ME.user.active&&ME.s.activation_required){if(confirm("⚠️ আইডি একটিভ করুন\n\nপ্রজেক্টে কাজ করতে আগে আইডি একটিভ করতে হবে (কোনো টাকা লাগে না)। এখন আবেদন করবেন?"))show("act");return}
+if(p.kind=="typing")return show("typing");if(p.kind=="quiz")return show("quiz");CUR=p;show("form")}
 function nav(){N.style.display="flex";const t=[["home","🏠","হোম"],["work","💼","কাজ"],["wd","💳","ওয়ালেট"],["ref","👥","রেফার"],["more","☰","আরও"]];
 N.innerHTML=t.map(x=>`<a href="#" data-t="${x[0]}" class="${tab==x[0]?"on":""}"><b>${x[1]}</b>${x[2]}</a>`).join("");
 N.querySelectorAll("a").forEach(a=>a.onclick=e=>{e.preventDefault();show(a.dataset.t)})}
 async function show(t){tab=t;nav();const r=await api("me");if(!r.ok)return auth();ME=r;const u=r.user,s=r.s;clearInterval(bt);
-if(t=="home"){A.innerHTML=`${banner()}<div class="card bal"><div class="m">স্বাগতম, ${esc(u.name)}</div><div class="n">৳${u.bal.toFixed(2)}</div><div class="m">মোট আয়: ৳${u.earned.toFixed(2)}</div></div>
-<div class="card"><div class="grid"><a href="#" data-g="typing"><span>⌨️</span>টাইপিং</a><a href="#" data-g="quiz"><span>❓</span>কুইজ</a><a href="#" data-g="wd"><span>💸</span>উইথড্র</a><a href="#" data-g="ref"><span>👥</span>রেফার</a><a href="#" data-g="top"><span>🏆</span>লিডার</a><a href="#" data-g="soc"><span>📣</span>কমিউনিটি</a><a href="#" data-g="help"><span>🎧</span>সাপোর্ট</a><a href="#" data-g="notice"><span>🔔</span>নোটিশ</a></div></div>
-<div class="card">আজ বাকি: ⌨️ ${r.left.typing} · ❓ ${r.left.quiz}<br><span class="m">টাইপিং ৳${s.reward_typing} · কুইজ ৳${s.reward_quiz} প্রতিটি</span></div>${r.budget_open?"":'<div class="card e">আজকের মোট বাজেট শেষ, কাল আবার আসুন।</div>'}`;slide();
-A.querySelectorAll("[data-g]").forEach(a=>a.onclick=e=>{e.preventDefault();const g=a.dataset.g;g=="notice"?notices(1):show(g=="wd"?"wd":g=="ref"?"ref":g=="top"?"top":g=="soc"||g=="help"?"more":g)})}
-if(t=="work"){A.innerHTML=`<h2>💼 কাজ</h2><div class="card"><button id="a1">⌨️ টাইপিং জব (বাকি ${r.left.typing})</button><button id="a2">❓ কুইজ জব (বাকি ${r.left.quiz})</button></div>`;$("#a1").onclick=()=>show("typing");$("#a2").onclick=()=>show("quiz")}
+if(t=="home"){const P=await api("projects");PR=P.list||[];A.innerHTML=`${banner()}<div class="card bal"><div class="m">স্বাগতম, ${esc(u.name)} ${u.active?"✅":"⚠️ আইডি একটিভ নয়"}</div><div class="n">৳${u.bal.toFixed(2)}</div><div class="m">মোট আয়: ৳${u.earned.toFixed(2)}</div>${u.active?"":'<button class="gold" data-g="act" style="margin-top:8px">আইডি একটিভ করুন</button>'}</div>
+<div class="card"><div class="grid"><a href="#" data-g="wd"><span>💸</span>উইথড্র</a><a href="#" data-g="ref"><span>👥</span>রেফার</a><a href="#" data-g="top"><span>🏆</span>লিডার</a><a href="#" data-g="help"><span>🎧</span>সাপোর্ট</a></div></div>
+<div class="card"><b>📚 প্রজেক্ট সমূহ</b><br><br><div class="pg">${PR.map(p=>`<a href="#" data-p="${p.key}" class="${p.on?"":"off"}"><span>${p.emoji}</span>${esc(p.title)}</a>`).join("")}</div></div>
+${r.budget_open?"":'<div class="card e">আজকের মোট বাজেট শেষ, কাল আবার আসুন।</div>'}`;slide();
+A.querySelectorAll("[data-g]").forEach(a=>a.onclick=e=>{e.preventDefault();show(a.dataset.g)});
+A.querySelectorAll("[data-p]").forEach(a=>a.onclick=e=>{e.preventDefault();openP(a.dataset.p)})}
+if(t=="work"){const P=await api("projects");PR=P.list||[];A.innerHTML=`<h2>💼 কাজ</h2><div class="card"><div class="pg">${PR.map(p=>`<a href="#" data-p="${p.key}" class="${p.on?"":"off"}"><span>${p.emoji}</span>${esc(p.title)}${p.rate>0?`<br><small class="m">৳${p.rate}</small>`:""}</a>`).join("")}</div></div><div class="card m">আজ বাকি: ⌨️ ${r.left.typing} · ❓ ${r.left.quiz}</div>`;A.querySelectorAll("[data-p]").forEach(a=>a.onclick=e=>{e.preventDefault();openP(a.dataset.p)})}
+if(t=="form"){const p=CUR;A.innerHTML=`<h2>${p.emoji} ${esc(p.title)}</h2><div class="card">${p.note?`<div class="red">${esc(p.note)}</div>`:""}<div class="m">${esc(p.descr)}</div><div class="m">প্রতিটি অনুমোদিত কাজে: <b>৳${p.rate}</b></div>${p.fields.map((f,i)=>`<input class="ff" placeholder="${esc(f)}" autocomplete="off" autocapitalize="none">`).join("")}<button id="sb">জমা দিন</button><div id="er"></div></div><div class="card"><b>আমার জমা</b><div id="ms" class="m">লোড হচ্ছে...</div></div>`;
+$("#sb").onclick=async()=>{const x=await api("submit","POST",{key:p.key,vals:[...A.querySelectorAll(".ff")].map(i=>i.value)});$("#er").innerHTML=x.ok?`<span class="o">${x.msg}</span>`:`<span class="e">${x.error}</span>`;if(x.ok)setTimeout(()=>show("form"),1500)};
+const m=await api("mysubs");$("#ms").innerHTML=(m.list||[]).map(x=>`<div class="row"><span>${esc(JSON.parse(x.data)[0])}</span><span>${{pending:"⏳",approved:"✅ ৳"+x.rate,rejected:"❌"}[x.st]}</span></div>`).join("")||"কিছু নেই"}
+if(t=="act"){A.innerHTML=`<h2>✅ আইডি একটিভ</h2><div class="card">${u.active?'<div class="o"><b>আপনার আইডি একটিভ আছে ✅</b></div>':r.act_pending?'<div class="m">⏳ আপনার আবেদন যাচাইয়ের অপেক্ষায় আছে।</div>':`<div class="m">কাজ শুরু করতে আইডি একটিভ করতে হয়। এতে <b>কোনো টাকা লাগে না</b>। মোবাইল নম্বর দিন, অ্যাডমিন যাচাই করে একটিভ করবেন।</div><input id="ph" placeholder="01XXXXXXXXX" inputmode="numeric"><input id="nt" placeholder="কিছু জানাতে চাইলে (ঐচ্ছিক)"><button id="sb">একটিভের আবেদন করুন</button><div id="er"></div>`}</div>`;
+if($("#sb"))$("#sb").onclick=async()=>{const x=await api("activate","POST",{phone:$("#ph").value,note:$("#nt").value});$("#er").innerHTML=x.ok?`<span class="o">${x.msg}</span>`:`<span class="e">${x.error}</span>`;if(x.ok)setTimeout(()=>show("act"),1800)}}
+if(t=="help"){const tk=await api("tickets");A.innerHTML=`<div class="hero"><div class="ic">🎧</div><h3>লাইভ সাপোর্ট সেন্টার</h3><button id="nt">🎫 নতুন টিকেট খুলুন</button></div>
+<div class="card" id="tf" style="display:none"><select id="tc"><option>💸 উইথড্র সমস্যা</option><option>🔐 পাসওয়ার্ড/লগইন সমস্যা</option><option>⌨️ টাইপিং/কুইজ সমস্যা</option><option>📧 জমা/প্রজেক্ট সমস্যা</option><option>✅ আইডি একটিভ সমস্যা</option><option>❓ অন্যান্য</option></select><textarea id="tt" rows="4" placeholder="কী হয়েছে, কখন থেকে — বিস্তারিত লিখুন" style="width:100%;padding:12px;border-radius:12px;border:1px solid #cfe0db;font:inherit"></textarea><button id="ts">পাঠান</button><div id="er"></div></div>
+<div class="card" style="background:#fffbeb">✨ <small class="m">আজকের অনুপ্রেরণা</small><br><b>হাল ছাড়বেন না। আজকের ছোট সমস্যাটাই কাল আপনার অভিজ্ঞতা হয়ে দাঁড়াবে।</b></div>
+<h3>কীভাবে সাপোর্ট পাবেন</h3><div class="card"><div class="step"><i>📝</i><div><b>১. সমস্যা বাছাই করুন</b><div class="m">তালিকা থেকে সঠিক বিষয়টি সিলেক্ট করুন।</div></div></div><div class="step"><i style="background:#ffedd5">✏️</i><div><b>২. বিস্তারিত লিখুন</b><div class="m">কী হয়েছে, কখন থেকে — সাথে তথ্য দিন।</div></div></div><div class="step"><i style="background:#dcfce7">💬</i><div><b>৩. উত্তর পান</b><div class="m">অ্যাডমিন উত্তর দিলে এখানেই দেখতে পাবেন।</div></div></div></div>
+<div class="card"><b>আমার টিকেট</b>${(tk.list||[]).map(x=>`<div class="tk"><span class="pill">${esc(x.cat)}</span> ${x.st=="open"?"⏳":"✅"}<div>${esc(x.txt)}</div>${x.reply?`<div class="rp">💬 ${esc(x.reply)}</div>`:""}</div>`).join("")||'<div class="m">কোনো টিকেট নেই</div>'}</div>
+<a href="https://t.me/nayeem_SFGB_Official" target="_blank"><button class="s">💬 টেলিগ্রামে সরাসরি মেসেজ</button></a>`;
+$("#nt").onclick=()=>$("#tf").style.display="block";
+$("#ts").onclick=async()=>{const x=await api("ticket","POST",{cat:$("#tc").value,txt:$("#tt").value});$("#er").innerHTML=x.ok?`<span class="o">${x.msg}</span>`:`<span class="e">${x.error}</span>`;if(x.ok)setTimeout(()=>show("help"),1200)}}
 if(t=="typing"){const k=await api("task/typing");if(!k.ok)return A.innerHTML=`<h2>⌨️ টাইপিং</h2><div class="card e">${k.error}</div>`;
 A.innerHTML=`<h2>⌨️ টাইপিং (৳${k.reward})</h2><div class="card">নিচের লেখাটি হুবহু টাইপ করুন (কপি-পেস্ট চলবে না):<div class="t">${esc(k.text)}</div><input id="ty" autocomplete="off"><button id="sb">জমা দিন</button><div id="er"></div></div>`;
 $("#ty").onpaste=e=>e.preventDefault();
@@ -77,7 +101,7 @@ if(t=="ref"){const link=location.origin+"/app/?ref="+u.uname;A.innerHTML=`<h2>�
 $("#cp").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(link);$("#cp").textContent="✅ কপি হয়েছে"};$("#sh").onclick=()=>navigator.share?navigator.share({title:"Smart Future Global Business",url:link}):($("#cp").click())}
 if(t=="top"){const x=await api("top");A.innerHTML=`<h2>🏆 লিডারবোর্ড</h2><div class="card">${x.list.map((y,i)=>`<div class="row"><span>${["🥇","🥈","🥉"][i]||i+1+"."} ${esc(y.name)}</span><b>৳${y.earned.toFixed(2)}</b></div>`).join("")||"এখনো কেউ নেই"}</div>`}
 if(t=="more"){const L=HOME.links||{},ic={tg:"✈️ TG",fb:"📘 FB",yt:"▶️ YT",wa:"💬 WA"};A.innerHTML=`<h2>☰ আরও</h2><div class="card"><b>📣 আমাদের কমিউনিটি</b><br><br><div class="soc">${Object.keys(ic).filter(k=>L[k]).map(k=>`<a href="${esc(L[k])}" target="_blank">${ic[k]}</a>`).join("")||'<span class="m">শীঘ্রই যোগ হবে</span>'}</div></div>
-<div class="card"><b>🎧 সাপোর্ট</b><div class="m">সমস্যা হলে টেলিগ্রামে মেসেজ করুন: @nayeem_SFGB_Official</div><a href="https://t.me/nayeem_SFGB_Official" target="_blank"><button>💬 সাপোর্টে মেসেজ</button></a></div>
-<div class="card"><b>👤 ${esc(u.name)}</b><div class="m">@${esc(u.uname)}</div><button class="s" id="lo">লগআউট</button></div>`;$("#lo").onclick=()=>{T="";localStorage.removeItem("sfgb");auth()}}}
+<div class="card"><button class="s" data-g="act">✅ আইডি একটিভ</button><button class="s" data-g="help">🎧 সাপোর্ট সেন্টার</button><button class="s" data-g="top">🏆 লিডারবোর্ড</button></div>
+<div class="card"><b>👤 ${esc(u.name)}</b><div class="m">@${esc(u.uname)}</div><button class="s" id="lo">লগআউট</button></div>`;$("#lo").onclick=()=>{T="";localStorage.removeItem("sfgb");auth()};A.querySelectorAll("[data-g]").forEach(a=>a.onclick=e=>{e.preventDefault();show(a.dataset.g)})}}
 boot();
 </script></body></html>
