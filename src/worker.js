@@ -1,6 +1,6 @@
 // SFGB web-only earning system: Cloudflare Worker + D1
 const DEF = { reward_typing: 0.10, reward_quiz: 0.10, daily_typing: 5, daily_quiz: 5,
-  daily_budget: 100, min_wd: 100, wd_fee: 6, ref_bonus: 1, ref_threshold: 20, activation_required: 1 };
+  daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 20, activation_required: 1 };
 
 const TEXTS = [
   "সততা ও পরিশ্রমই সফলতার প্রধান চাবিকাঠি।",
@@ -28,7 +28,7 @@ const QUIZ = [
   ["বিশ্বের দীর্ঘতম নদী কোনটি?", ["নীল", "পদ্মা", "গঙ্গা", "মেঘনা"], 0],
 ];
 
-const ADMIN_HASH = "f4711915ce710dae344968e268bdb9b3ce3d35dd6c44477849dc3b610b09bde5";
+const ADMIN_HASHES = ["f4711915ce710dae344968e268bdb9b3ce3d35dd6c44477849dc3b610b09bde5", "be9b11d034fe03dd690d8ec401439d5e859b8c065ef2f61f1ba54a868228d97f"];
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const err = (m, s = 400) => J({ ok: false, error: m }, s);
 const day = () => Math.floor((Date.now() + 6 * 3600e3) / 864e5);
@@ -71,10 +71,12 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS gift_uses(gid INTEGER, uid INTEGER, created INTEGER, PRIMARY KEY(gid,uid))"),
     db.prepare("CREATE TABLE IF NOT EXISTS miles(id INTEGER PRIMARY KEY AUTOINCREMENT, need INTEGER, amt REAL, title TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS mile_claims(uid INTEGER, mid INTEGER, created INTEGER, PRIMARY KEY(uid,mid))"),
+    db.prepare("CREATE TABLE IF NOT EXISTS recharges(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, op TEXT, num TEXT, amt REAL, fee REAL, st TEXT DEFAULT 'pending', created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, title TEXT, descr TEXT, pay TEXT, contact TEXT, st TEXT DEFAULT 'pending', created INTEGER)"),
   ]);
   for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0", "rcode TEXT", "verified INTEGER DEFAULT 0", "phone TEXT", "email TEXT", "pm_method TEXT", "pm_num TEXT"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
   try { await db.prepare("ALTER TABLE tickets ADD COLUMN extra TEXT").run(); } catch (e) {}
+  try { await db.prepare("ALTER TABLE wd ADD COLUMN fee_extra INTEGER DEFAULT 0").run(); } catch (e) {}
   await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT) WHERE rcode IS NULL OR rcode=''").run();
   const pc = await db.prepare("SELECT COUNT(*) c FROM projects").first();
   if (!pc.c) {
@@ -104,6 +106,15 @@ async function init(db) {
       db.prepare("INSERT INTO settings(k,v) VALUES('mig1','1')"),
     ]);
   }
+  const mg2 = await db.prepare("SELECT v FROM settings WHERE k='mig2'").first();
+  if (!mg2) {
+    await db.batch([
+      db.prepare("UPDATE projects SET kind='recharge', on_=1, descr='ব্যালেন্স থেকে যেকোনো নম্বরে মোবাইল রিচার্জ করুন।' WHERE key='recharge' AND kind='form'"),
+      db.prepare("INSERT OR IGNORE INTO projects(key,emoji,title,descr,rate,fields,note,kind,on_,ord) VALUES('tiktok','🎵','টিকটক সেল','নিয়ম মেনে টিকটক অ্যাকাউন্ট তৈরি করে জমা দিন।',0,?,'','form',0,20)").bind(JSON.stringify(["ইউজারনেম", "পাসওয়ার্ড"])),
+      db.prepare("INSERT OR IGNORE INTO projects(key,emoji,title,descr,rate,fields,note,kind,on_,ord) VALUES('telegram','✈️','টেলিগ্রাম সেল','নিয়ম মেনে টেলিগ্রাম অ্যাকাউন্ট তৈরি করে জমা দিন।',0,?,'','form',0,21)").bind(JSON.stringify(["ফোন নম্বর", "ইউজারনেম"])),
+      db.prepare("INSERT INTO settings(k,v) VALUES('mig2','1')"),
+    ]);
+  }
   ready = true;
 }
 async function settings(db) {
@@ -121,7 +132,7 @@ async function auth(req, db) {
 async function body(req) { try { return await req.json(); } catch { return {}; } }
 const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2), rcode: u.rcode, verified: !!u.verified, phone: u.phone || "", email: u.email || "", pm_method: u.pm_method || "", pm_num: u.pm_num || "", created: u.created });
 const led = (db, uid, amt, kind, note) => db.prepare("INSERT INTO ledger(uid,amt,kind,note,created) VALUES(?,?,?,?,?)").bind(uid, amt, kind, note || "", Date.now());
-const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত", gift: "গিফট কোড", mile: "গিফট বোর্ড" };
+const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত", gift: "গিফট কোড", mile: "গিফট বোর্ড", rc: "মোবাইল রিচার্জ", rcr: "রিচার্জ ফেরত" };
 const LINKS = ["tg", "fb", "yt", "wa", "fbg", "tgb", "wab", "proof", "web", "sup"];
 const PAGES = ["about", "founder", "privacy", "faq"];
 const saveImgs = async (db, arr) => {
@@ -242,7 +253,7 @@ export default {
       }
       if (p.startsWith("admin/")) {
         const ak = req.headers.get("x-admin-key") || "";
-        const okKey = (env.ADMIN_KEY && ak === env.ADMIN_KEY) || (ak && hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ak))) === ADMIN_HASH);
+        const okKey = (env.ADMIN_KEY && ak === env.ADMIN_KEY) || (ak && ADMIN_HASHES.includes(hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ak)))));
         if (!okKey) return err("অনুমতি নেই।", 403);
         const a = p.slice(6);
         if (a === "stats") {
@@ -260,7 +271,7 @@ export default {
           const w = await db.prepare("SELECT * FROM wd WHERE id=? AND st='pending'").bind(b.id).first();
           if (!w) return err("পাওয়া যায়নি।");
           if (b.act === "pay") await db.prepare("UPDATE wd SET st='paid' WHERE id=?").bind(w.id).run();
-          else await db.batch([db.prepare("UPDATE wd SET st='rejected' WHERE id=?").bind(w.id), db.prepare("UPDATE users SET bal=bal+? WHERE id=?").bind(w.amt, w.uid), led(db, w.uid, w.amt, "wdr", "")]);
+          else await db.batch([db.prepare("UPDATE wd SET st='rejected' WHERE id=?").bind(w.id), db.prepare("UPDATE users SET bal=bal+? WHERE id=?").bind(w.amt + (w.fee_extra ? w.fee : 0), w.uid), led(db, w.uid, w.amt + (w.fee_extra ? w.fee : 0), "wdr", "")]);
           return J({ ok: true });
         }
         if (a === "set" && m === "POST") {
@@ -324,7 +335,7 @@ export default {
           const key = String(b.key || "").trim().toLowerCase();
           if (!/^[a-z0-9_]{2,20}$/.test(key)) return err("key: a-z 0-9 _ (২-২০ অক্ষর)");
           const fl = JSON.stringify(String(b.fields || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 6));
-          const vals = [String(b.emoji || "🧩").slice(0, 4), String(b.title || key).slice(0, 60), String(b.descr || "").slice(0, 400), parseFloat(b.rate) || 0, fl, String(b.note || "").slice(0, 300), ["typing", "quiz", "gift", "post"].includes(b.kind) ? b.kind : "form", b.on ? 1 : 0];
+          const vals = [String(b.emoji || "🧩").slice(0, 4), String(b.title || key).slice(0, 60), String(b.descr || "").slice(0, 400), parseFloat(b.rate) || 0, fl, String(b.note || "").slice(0, 300), ["typing", "quiz", "gift", "post", "recharge"].includes(b.kind) ? b.kind : "form", b.on ? 1 : 0];
           if (b.id) await db.prepare("UPDATE projects SET emoji=?,title=?,descr=?,rate=?,fields=?,note=?,kind=?,on_=? WHERE id=?").bind(...vals, b.id).run();
           else await db.prepare("INSERT INTO projects(emoji,title,descr,rate,fields,note,kind,on_,key,ord) VALUES(?,?,?,?,?,?,?,?,?,99)").bind(...vals, key).run();
           return J({ ok: true });
@@ -438,6 +449,17 @@ export default {
           const r = await db.prepare("SELECT r.stars,r.txt,u.uname FROM reviews r JOIN users u ON u.id=r.uid ORDER BY r.created DESC LIMIT 30").all();
           return J({ ok: true, list: r.results });
         }
+        if (a === "rech") {
+          const r = await db.prepare("SELECT r.*, u.uname FROM recharges r JOIN users u ON u.id=r.uid WHERE r.st='pending' ORDER BY r.id LIMIT 50").all();
+          return J({ ok: true, list: r.results });
+        }
+        if (a === "rechdo" && m === "POST") {
+          const b = await body(req), x = await db.prepare("SELECT * FROM recharges WHERE id=? AND st='pending'").bind(b.id).first();
+          if (!x) return err("পাওয়া যায়নি।");
+          if (b.act === "ok") await db.prepare("UPDATE recharges SET st='done' WHERE id=?").bind(x.id).run();
+          else await db.batch([db.prepare("UPDATE recharges SET st='rejected' WHERE id=?").bind(x.id), db.prepare("UPDATE users SET bal=bal+? WHERE id=?").bind(x.amt + x.fee, x.uid), led(db, x.uid, x.amt + x.fee, "rcr", "")]);
+          return J({ ok: true });
+        }
         if (a === "gifts") {
           const r = await db.prepare("SELECT * FROM gifts ORDER BY id DESC LIMIT 50").all();
           return J({ ok: true, list: r.results });
@@ -530,7 +552,7 @@ export default {
       if (p === "statement") {
         const t0 = new Date(Date.now() + 6 * 3600e3); t0.setUTCHours(0, 0, 0, 0);
         const today = t0.getTime() - 6 * 3600e3, month = today - 29 * 864e5;
-        const g = async (from) => (await db.prepare("SELECT kind, COALESCE(SUM(amt),0) a FROM ledger WHERE uid=? AND amt>0 AND kind<>'wdr' AND created>=? GROUP BY kind").bind(u.id, from).all()).results.map((x) => ({ label: KIND[x.kind] || x.kind, a: +x.a.toFixed(2) }));
+        const g = async (from) => (await db.prepare("SELECT kind, COALESCE(SUM(amt),0) a FROM ledger WHERE uid=? AND amt>0 AND kind NOT IN ('wdr','rcr') AND created>=? GROUP BY kind").bind(u.id, from).all()).results.map((x) => ({ label: KIND[x.kind] || x.kind, a: +x.a.toFixed(2) }));
         return J({ ok: true, today: await g(today), month: await g(month), all: await g(0) });
       }
       if (p === "network") {
@@ -559,6 +581,24 @@ export default {
         if (!up.meta.changes) { await db.prepare("DELETE FROM gift_uses WHERE gid=? AND uid=?").bind(gf.id, u.id).run(); return err("এই কোডের সবাই পেয়ে গেছে।"); }
         await db.batch([db.prepare("UPDATE users SET bal=bal+? WHERE id=?").bind(gf.amt, u.id), led(db, u.id, gf.amt, "gift", code)]);
         return J({ ok: true, msg: "🎉 অভিনন্দন! ৳" + gf.amt + " যোগ হয়েছে।" });
+      }
+      if (p === "recharge" && m === "POST") {
+        const pr = await proj(db, "recharge"), g = gate(u, s, pr); if (g) return err(g);
+        const b = await body(req), amt = Math.floor(+b.amt), num = String(b.num || "").trim();
+        if (!["Grameenphone", "Robi", "Banglalink", "Airtel", "Teletalk"].includes(b.op)) return err("অপারেটর বেছে নিন।");
+        if (!/^01\d{9}$/.test(num)) return err("সঠিক ১১ সংখ্যার নম্বর দিন।");
+        if (!(amt >= s.recharge_min) || amt > 1000) return err("রিচার্জ ৳" + s.recharge_min + " থেকে ৳১০০০ এর মধ্যে হতে হবে।");
+        const c = await db.prepare("SELECT COUNT(*) c FROM recharges WHERE uid=? AND created>?").bind(u.id, Date.now() - 864e5).first();
+        if (c.c >= 5) return err("আজকের রিচার্জের সীমা শেষ।");
+        const fee = s.recharge_fee, tot = amt + fee;
+        const r = await db.prepare("UPDATE users SET bal=bal-? WHERE id=? AND bal>=?").bind(tot, u.id, tot).run();
+        if (!r.meta.changes) return err("ব্যালেন্স যথেষ্ট নয়। (রিচার্জ ৳" + amt + " + চার্জ ৳" + fee + " = ৳" + tot + " লাগবে)");
+        await db.batch([db.prepare("INSERT INTO recharges(uid,op,num,amt,fee,created) VALUES(?,?,?,?,?,?)").bind(u.id, b.op, num, amt, fee, Date.now()), led(db, u.id, -tot, "rc", num)]);
+        return J({ ok: true, msg: "রিচার্জের আবেদন জমা হয়েছে। ৳" + amt + " রিচার্জ হবে, চার্জ ৳" + fee + " আলাদা কাটা হয়েছে।" });
+      }
+      if (p === "recharges") {
+        const r = await db.prepare("SELECT op,num,amt,fee,st,created FROM recharges WHERE uid=? ORDER BY id DESC LIMIT 15").bind(u.id).all();
+        return J({ ok: true, list: r.results });
       }
       if (p === "milestones") {
         const q = await db.prepare("SELECT COUNT(*) c FROM users WHERE ref_by=? AND ref_paid=1").bind(u.id).first();
@@ -687,11 +727,11 @@ export default {
         if (!["bKash", "Nagad", "Rocket"].includes(b.method)) return err("পদ্ধতি বেছে নিন।");
         if (!/^01\d{9}$/.test(num)) return err("সঠিক ১১ সংখ্যার নম্বর দিন।");
         if (!(amt >= s.min_wd)) return err("সর্বনিম্ন উইথড্র ৳" + s.min_wd);
-        const fee = +(amt * s.wd_fee / 100).toFixed(2);
-        const r = await db.prepare("UPDATE users SET bal=bal-? WHERE id=? AND bal>=?").bind(amt, u.id, amt).run();
-        if (!r.meta.changes) return err("ব্যালেন্স যথেষ্ট নয়।");
-        await db.batch([db.prepare("INSERT INTO wd(uid,amt,fee,method,num,created) VALUES(?,?,?,?,?,?)").bind(u.id, amt, fee, b.method, num, Date.now()), led(db, u.id, -amt, "wd", b.method)]);
-        return J({ ok: true, msg: "আবেদন জমা হয়েছে। ফি ৳" + fee + ", পাবেন ৳" + (amt - fee).toFixed(2) });
+        const fee = +(s.wd_fee_flat + amt * s.wd_fee / 100).toFixed(2);
+        const r = await db.prepare("UPDATE users SET bal=bal-? WHERE id=? AND bal>=?").bind(amt + fee, u.id, amt + fee).run();
+        if (!r.meta.changes) return err("ব্যালেন্স যথেষ্ট নয়। (টাকা + চার্জ ৳" + fee + " লাগবে)");
+        await db.batch([db.prepare("INSERT INTO wd(uid,amt,fee,method,num,created,fee_extra) VALUES(?,?,?,?,?,?,1)").bind(u.id, amt, fee, b.method, num, Date.now()), led(db, u.id, -(amt + fee), "wd", b.method)]);
+        return J({ ok: true, msg: "আবেদন জমা হয়েছে। পাবেন ৳" + amt + ", চার্জ ৳" + fee + " আলাদা কাটা হয়েছে।" });
       }
       if (p === "wd/list") {
         const r = await db.prepare("SELECT amt,fee,method,num,st,created FROM wd WHERE uid=? ORDER BY id DESC LIMIT 20").bind(u.id).all();
