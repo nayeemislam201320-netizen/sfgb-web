@@ -60,7 +60,14 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, cat TEXT, txt TEXT, reply TEXT, st TEXT DEFAULT 'open', created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS actreq(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, phone TEXT, note TEXT, st TEXT DEFAULT 'pending', created INTEGER)"),
   ]);
-  for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, amt REAL, kind TEXT, note TEXT, created INTEGER)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS reviews(uid INTEGER PRIMARY KEY, stars INTEGER, txt TEXT, created INTEGER)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS courses(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, descr TEXT, url TEXT, ord INTEGER DEFAULT 0)"),
+  ]);
+  for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0", "rcode TEXT", "verified INTEGER DEFAULT 0", "phone TEXT", "email TEXT", "pm_method TEXT", "pm_num TEXT"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
+  try { await db.prepare("ALTER TABLE tickets ADD COLUMN extra TEXT").run(); } catch (e) {}
+  await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT) WHERE rcode IS NULL OR rcode=''").run();
   const pc = await db.prepare("SELECT COUNT(*) c FROM projects").first();
   if (!pc.c) {
     const seed = [
@@ -95,7 +102,20 @@ async function auth(req, db) {
   return r && !r.banned ? r : null;
 }
 async function body(req) { try { return await req.json(); } catch { return {}; } }
-const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2) });
+const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2), rcode: u.rcode, verified: !!u.verified, phone: u.phone || "", email: u.email || "", pm_method: u.pm_method || "", pm_num: u.pm_num || "", created: u.created });
+const led = (db, uid, amt, kind, note) => db.prepare("INSERT INTO ledger(uid,amt,kind,note,created) VALUES(?,?,?,?,?)").bind(uid, amt, kind, note || "", Date.now());
+const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত" };
+const LINKS = ["tg", "fb", "yt", "wa", "fbg", "tgb", "wab", "proof", "web", "sup"];
+const PAGES = ["about", "founder", "privacy", "faq"];
+const saveImgs = async (db, arr) => {
+  const ids = [], st = [];
+  for (const x of (Array.isArray(arr) ? arr : []).slice(0, 4)) {
+    if (!x || !/^image\/(jpeg|png|webp)$/.test(x.mime || "") || !x.data || x.data.length > 450000) continue;
+    const id = rnd(8); ids.push(id); st.push(db.prepare("INSERT INTO media(id,mime,data) VALUES(?,?,?)").bind(id, x.mime, x.data));
+  }
+  if (st.length) await db.batch(st);
+  return ids;
+};
 
 async function credit(db, uid, amt, s, kind) {
   const d = day();
@@ -106,6 +126,7 @@ async function credit(db, uid, amt, s, kind) {
     db.prepare("INSERT INTO spend(d,amt) VALUES(?,?) ON CONFLICT(d) DO UPDATE SET amt=amt+?").bind(d, amt, amt),
     db.prepare("UPDATE users SET bal=bal+?, earned=earned+? WHERE id=?").bind(amt, amt, uid),
     db.prepare("INSERT INTO daily(uid,d,kind,n) VALUES(?,?,?,1) ON CONFLICT(uid,d,kind) DO UPDATE SET n=n+1").bind(uid, d, kind),
+    led(db, uid, amt, kind, ""),
   ]);
   await refPay(db, uid, s);
   return true;
@@ -121,6 +142,7 @@ async function refPay(db, uid, s) {
     await db.batch([
       db.prepare("UPDATE users SET ref_paid=1 WHERE id=?").bind(uid),
       db.prepare("UPDATE users SET bal=bal+?, earned=earned+?, ref_earn=COALESCE(ref_earn,0)+? WHERE id=?").bind(s.ref_bonus, s.ref_bonus, s.ref_bonus, u.ref_by),
+      led(db, u.ref_by, s.ref_bonus, "ref", ""),
     ]);
   }
 }
@@ -155,16 +177,17 @@ export default {
         const ex = await db.prepare("SELECT id FROM users WHERE uname=?").bind(uname).first();
         if (ex) return err("এই ইউজারনেম আগে থেকেই আছে।");
         let ref = null;
-        if (b.ref) { const r = await db.prepare("SELECT id FROM users WHERE uname=?").bind(String(b.ref).toLowerCase()).first(); if (r) ref = r.id; }
+        if (b.ref) { const rf = String(b.ref).trim().toLowerCase(); const r = await db.prepare("SELECT id FROM users WHERE lower(rcode)=? OR uname=?").bind(rf, rf).first(); if (r) ref = r.id; }
         const salt = rnd(8);
-        await db.prepare("INSERT INTO users(uname,name,salt,pw,ref_by,created,ip) VALUES(?,?,?,?,?,?,?)").bind(uname, name, salt, await hash(pw, salt), ref, Date.now(), ip).run();
+        const ins = await db.prepare("INSERT INTO users(uname,name,salt,pw,ref_by,created,ip) VALUES(?,?,?,?,?,?,?)").bind(uname, name, salt, await hash(pw, salt), ref, Date.now(), ip).run();
+        await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT) WHERE id=?").bind(ins.meta.last_row_id).run();
         return J({ ok: true });
       }
       if (p === "login" && m === "POST") {
         const b = await body(req);
         const u = await db.prepare("SELECT * FROM users WHERE uname=?").bind(String(b.uname || "").trim().toLowerCase()).first();
         if (!u) return err("ইউজারনেম বা পাসওয়ার্ড ভুল।", 401);
-        if (u.banned) return err("অ্যাকাউন্ট বন্ধ আছে।", 403);
+        if (u.banned) return err("আপনার আইডি সাসপেন্ড করা হয়েছে। সাপোর্টে যোগাযোগ করুন।", 403);
         if (u.lock_until > Date.now()) return err("ভুল বেশি হওয়ায় ৩০ মিনিট লক।", 429);
         if ((await hash(String(b.pw || ""), u.salt)) !== u.pw) {
           const f = u.fails + 1;
@@ -190,6 +213,16 @@ export default {
         const bin = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
         return new Response(bin, { headers: { "content-type": r.mime, "cache-control": "public, max-age=86400" } });
       }
+      if (p.startsWith("page/")) {
+        const k = p.slice(5); if (!PAGES.includes(k)) return err("নেই", 404);
+        const r = await db.prepare("SELECT v FROM settings WHERE k=?").bind("page_" + k).first();
+        return J({ ok: true, txt: r ? r.v : "" });
+      }
+      if (p === "reviews") {
+        const r = await db.prepare("SELECT r.stars,r.txt,r.created,u.name FROM reviews r JOIN users u ON u.id=r.uid ORDER BY r.created DESC LIMIT 20").all();
+        const a = await db.prepare("SELECT COUNT(*) c, COALESCE(AVG(stars),0) a FROM reviews").first();
+        return J({ ok: true, list: r.results, count: a.c, avg: +a.a.toFixed(1) });
+      }
       if (p.startsWith("admin/")) {
         if (!env.ADMIN_KEY || req.headers.get("x-admin-key") !== env.ADMIN_KEY) return err("অনুমতি নেই।", 403);
         const a = p.slice(6);
@@ -208,7 +241,7 @@ export default {
           const w = await db.prepare("SELECT * FROM wd WHERE id=? AND st='pending'").bind(b.id).first();
           if (!w) return err("পাওয়া যায়নি।");
           if (b.act === "pay") await db.prepare("UPDATE wd SET st='paid' WHERE id=?").bind(w.id).run();
-          else await db.batch([db.prepare("UPDATE wd SET st='rejected' WHERE id=?").bind(w.id), db.prepare("UPDATE users SET bal=bal+? WHERE id=?").bind(w.amt, w.uid)]);
+          else await db.batch([db.prepare("UPDATE wd SET st='rejected' WHERE id=?").bind(w.id), db.prepare("UPDATE users SET bal=bal+? WHERE id=?").bind(w.amt, w.uid), led(db, w.uid, w.amt, "wdr", "")]);
           return J({ ok: true });
         }
         if (a === "set" && m === "POST") {
@@ -219,7 +252,9 @@ export default {
         }
         if (a === "addbal" && m === "POST") {
           const b = await body(req);
-          await db.prepare("UPDATE users SET bal=MAX(0,bal+?) WHERE uname=?").bind(parseFloat(b.amt) || 0, String(b.uname || "").toLowerCase()).run();
+          const un = String(b.uname || "").toLowerCase(), am = parseFloat(b.amt) || 0, tu = await db.prepare("SELECT id FROM users WHERE uname=?").bind(un).first();
+          if (!tu) return err("ইউজার পাওয়া যায়নি।");
+          await db.batch([db.prepare("UPDATE users SET bal=MAX(0,bal+?) WHERE id=?").bind(am, tu.id), led(db, tu.id, am, "admin", "")]);
           return J({ ok: true });
         }
         if (a === "ban" && m === "POST") {
@@ -257,7 +292,7 @@ export default {
         }
         if (a === "link" && m === "POST") {
           const b = await body(req);
-          if (!["tg", "fb", "yt", "wa"].includes(b.k)) return err("ভুল নাম।");
+          if (!LINKS.includes(b.k)) return err("ভুল নাম।");
           await db.prepare("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=?").bind("link_" + b.k, String(b.v || ""), String(b.v || "")).run();
           return J({ ok: true });
         }
@@ -294,7 +329,7 @@ export default {
           const x = await db.prepare("SELECT s.*, p.rate FROM subs s JOIN projects p ON p.id=s.pid WHERE s.id=? AND s.st='pending'").bind(b.id).first();
           if (!x) return err("পাওয়া যায়নি।");
           if (b.act === "ok") {
-            await db.batch([db.prepare("UPDATE subs SET st='approved' WHERE id=?").bind(x.id), db.prepare("UPDATE users SET bal=bal+?, earned=earned+? WHERE id=?").bind(x.rate, x.rate, x.uid)]);
+            await db.batch([db.prepare("UPDATE subs SET st='approved' WHERE id=?").bind(x.id), db.prepare("UPDATE users SET bal=bal+?, earned=earned+? WHERE id=?").bind(x.rate, x.rate, x.uid), led(db, x.uid, x.rate, "project", "")]);
             await refPay(db, x.uid, s);
           } else await db.prepare("UPDATE subs SET st='rejected' WHERE id=?").bind(x.id).run();
           return J({ ok: true });
@@ -317,13 +352,72 @@ export default {
           return J({ ok: true });
         }
         if (a === "tickets") {
-          const r = await db.prepare("SELECT t.id,t.cat,t.txt,t.created,u.uname FROM tickets t JOIN users u ON u.id=t.uid WHERE t.st='open' ORDER BY t.id LIMIT 50").all();
+          const r = await db.prepare("SELECT t.id,t.cat,t.txt,t.created,t.extra,u.uname FROM tickets t JOIN users u ON u.id=t.uid WHERE t.st='open' ORDER BY t.id LIMIT 50").all();
           return J({ ok: true, list: r.results });
         }
         if (a === "treply" && m === "POST") {
           const b = await body(req);
           await db.prepare("UPDATE tickets SET reply=?, st='closed' WHERE id=?").bind(String(b.reply || "").slice(0, 800), b.id).run();
           return J({ ok: true });
+        }
+        if (a === "users") {
+          const q = "%" + String(url.searchParams.get("q") || "").trim().toLowerCase() + "%";
+          const r = await db.prepare("SELECT u.id,u.uname,u.name,u.rcode,u.bal,u.active,u.verified,u.banned,u.phone,u.created,(SELECT COUNT(*) FROM users x WHERE x.ref_by=u.id) refs FROM users u WHERE lower(u.uname) LIKE ? OR lower(u.name) LIKE ? OR lower(u.rcode) LIKE ? OR u.phone LIKE ? ORDER BY u.id DESC LIMIT 25").bind(q, q, q, q).all();
+          return J({ ok: true, list: r.results });
+        }
+        if (a === "uedit" && m === "POST") {
+          const b = await body(req);
+          const u0 = await db.prepare("SELECT * FROM users WHERE uname=?").bind(String(b.uname || "").toLowerCase()).first();
+          if (!u0) return err("ইউজার পাওয়া যায়নি।");
+          const rc = String(b.rcode || "").trim();
+          if (!/^[A-Za-z0-9]{3,14}$/.test(rc)) return err("রেফার কোড ৩-১৪ অক্ষর (a-z, 0-9)।");
+          const dup = await db.prepare("SELECT id FROM users WHERE lower(rcode)=? AND id<>?").bind(rc.toLowerCase(), u0.id).first();
+          if (dup) return err("এই রেফার কোড অন্য ইউজারের আছে।");
+          await db.prepare("UPDATE users SET name=?, rcode=?, verified=?, active=?, phone=? WHERE id=?").bind(String(b.name || u0.name).slice(0, 30), rc, b.verified ? 1 : 0, b.active ? 1 : 0, String(b.phone || "").slice(0, 20), u0.id).run();
+          return J({ ok: true });
+        }
+        if (a === "pwreset" && m === "POST") {
+          const b = await body(req), pw = String(b.pw || "");
+          if (pw.length < 6) return err("নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষর।");
+          const u0 = await db.prepare("SELECT id FROM users WHERE uname=?").bind(String(b.uname || "").toLowerCase()).first();
+          if (!u0) return err("ইউজার পাওয়া যায়নি।");
+          const salt = rnd(8);
+          await db.batch([db.prepare("UPDATE users SET salt=?, pw=?, fails=0, lock_until=0 WHERE id=?").bind(salt, await hash(pw, salt), u0.id), db.prepare("DELETE FROM sess WHERE uid=?").bind(u0.id)]);
+          return J({ ok: true });
+        }
+        if (a === "pageget") {
+          const r = await db.prepare("SELECT k,v FROM settings WHERE k LIKE 'page_%'").all();
+          const o = {}; for (const x of r.results) o[x.k.slice(5)] = x.v;
+          const l = await db.prepare("SELECT k,v FROM settings WHERE k LIKE 'link_%'").all();
+          const links = {}; for (const x of l.results) links[x.k.slice(5)] = x.v;
+          return J({ ok: true, pages: o, links });
+        }
+        if (a === "pageset" && m === "POST") {
+          const b = await body(req);
+          if (!PAGES.includes(b.k)) return err("ভুল পেজ।");
+          const v = String(b.v || "").slice(0, 6000);
+          await db.prepare("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=?").bind("page_" + b.k, v, v).run();
+          return J({ ok: true });
+        }
+        if (a === "courses") {
+          const r = await db.prepare("SELECT * FROM courses ORDER BY ord,id").all();
+          return J({ ok: true, list: r.results });
+        }
+        if (a === "cset" && m === "POST") {
+          const b = await body(req), t = String(b.title || "").trim().slice(0, 80);
+          if (!t) return err("শিরোনাম দিন।");
+          if (b.id) await db.prepare("UPDATE courses SET title=?,descr=?,url=? WHERE id=?").bind(t, String(b.descr || "").slice(0, 300), String(b.url || "").slice(0, 300), b.id).run();
+          else await db.prepare("INSERT INTO courses(title,descr,url) VALUES(?,?,?)").bind(t, String(b.descr || "").slice(0, 300), String(b.url || "").slice(0, 300)).run();
+          return J({ ok: true });
+        }
+        if (a === "cdel" && m === "POST") {
+          const b = await body(req);
+          await db.prepare("DELETE FROM courses WHERE id=?").bind(b.id).run();
+          return J({ ok: true });
+        }
+        if (a === "reviews") {
+          const r = await db.prepare("SELECT r.stars,r.txt,u.uname FROM reviews r JOIN users u ON u.id=r.uid ORDER BY r.created DESC LIMIT 30").all();
+          return J({ ok: true, list: r.results });
         }
         if (a === "content") {
           const bn = await db.prepare("SELECT id,img,title FROM banners ORDER BY id DESC").all();
@@ -342,6 +436,48 @@ export default {
         const rc = await db.prepare("SELECT COUNT(*) c FROM users WHERE ref_by=?").bind(u.id).first();
         const ap = await db.prepare("SELECT id FROM actreq WHERE uid=? AND st='pending'").bind(u.id).first();
         return J({ ok: true, user: { ...pub(u), active: !!u.active }, act_pending: !!ap, refs: rc.c, ref_earn: +(u.ref_earn || 0).toFixed(2), s, left: { typing: Math.max(0, s.daily_typing - t), quiz: Math.max(0, s.daily_quiz - q) }, budget_open: (sp ? sp.amt : 0) + 0.01 <= s.daily_budget });
+      }
+      if (p === "profile" && m === "POST") {
+        const b = await body(req), nm = String(b.name || "").trim().slice(0, 30);
+        if (nm.length < 2) return err("নাম লিখুন।");
+        const ph = String(b.phone || "").trim(), em = String(b.email || "").trim().slice(0, 60), pn = String(b.pm_num || "").trim();
+        if (ph && !/^01\d{9}$/.test(ph)) return err("মোবাইল নম্বর ১১ সংখ্যার দিন।");
+        if (pn && !/^01\d{9}$/.test(pn)) return err("পেমেন্ট নম্বর ১১ সংখ্যার দিন।");
+        const pm = ["bKash", "Nagad", "Rocket"].includes(b.pm_method) ? b.pm_method : "";
+        await db.prepare("UPDATE users SET name=?, phone=?, email=?, pm_method=?, pm_num=? WHERE id=?").bind(nm, ph, em, pm, pn, u.id).run();
+        return J({ ok: true, msg: "সেভ হয়েছে।" });
+      }
+      if (p === "chpw" && m === "POST") {
+        const b = await body(req), np = String(b.np || "");
+        if (np.length < 6) return err("নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষর।");
+        if ((await hash(String(b.op || ""), u.salt)) !== u.pw) return err("পুরনো পাসওয়ার্ড ভুল।");
+        const salt = rnd(8), tok = (req.headers.get("authorization") || "").replace("Bearer ", "");
+        await db.batch([db.prepare("UPDATE users SET salt=?, pw=? WHERE id=?").bind(salt, await hash(np, salt), u.id), db.prepare("DELETE FROM sess WHERE uid=? AND tok<>?").bind(u.id, tok)]);
+        return J({ ok: true, msg: "পাসওয়ার্ড বদলেছে।" });
+      }
+      if (p === "ledger") {
+        const r = await db.prepare("SELECT amt,kind,note,created FROM ledger WHERE uid=? ORDER BY id DESC LIMIT 60").bind(u.id).all();
+        return J({ ok: true, list: r.results.map((x) => ({ ...x, label: KIND[x.kind] || x.kind })) });
+      }
+      if (p === "statement") {
+        const t0 = new Date(Date.now() + 6 * 3600e3); t0.setUTCHours(0, 0, 0, 0);
+        const today = t0.getTime() - 6 * 3600e3, month = today - 29 * 864e5;
+        const g = async (from) => (await db.prepare("SELECT kind, COALESCE(SUM(amt),0) a FROM ledger WHERE uid=? AND amt>0 AND kind<>'wdr' AND created>=? GROUP BY kind").bind(u.id, from).all()).results.map((x) => ({ label: KIND[x.kind] || x.kind, a: +x.a.toFixed(2) }));
+        return J({ ok: true, today: await g(today), month: await g(month), all: await g(0) });
+      }
+      if (p === "network") {
+        const r = await db.prepare("SELECT name, created, active FROM users WHERE ref_by=? ORDER BY id DESC LIMIT 100").bind(u.id).all();
+        return J({ ok: true, list: r.results, ref_earn: +(u.ref_earn || 0).toFixed(2) });
+      }
+      if (p === "courses") {
+        const r = await db.prepare("SELECT id,title,descr,url FROM courses ORDER BY ord,id").all();
+        return J({ ok: true, list: r.results });
+      }
+      if (p === "review" && m === "POST") {
+        const b = await body(req), st = Math.round(+b.stars);
+        if (!(st >= 1 && st <= 5)) return err("১-৫ স্টার দিন।");
+        await db.prepare("INSERT INTO reviews(uid,stars,txt,created) VALUES(?,?,?,?) ON CONFLICT(uid) DO UPDATE SET stars=?, txt=?, created=?").bind(u.id, st, String(b.txt || "").slice(0, 300), Date.now(), st, String(b.txt || "").slice(0, 300), Date.now()).run();
+        return J({ ok: true, msg: "ধন্যবাদ, রিভিউ সেভ হয়েছে।" });
       }
       if (p === "top") {
         const r = await db.prepare("SELECT name, earned FROM users WHERE banned=0 ORDER BY earned DESC LIMIT 10").all();
@@ -426,7 +562,10 @@ export default {
         if (t.length < 5) return err("সমস্যাটি বিস্তারিত লিখুন।");
         const c = await db.prepare("SELECT COUNT(*) c FROM tickets WHERE uid=? AND created>?").bind(u.id, Date.now() - 864e5).first();
         if (c.c >= 5) return err("আজকের টিকেটের সীমা শেষ।");
-        await db.prepare("INSERT INTO tickets(uid,cat,txt,created) VALUES(?,?,?,?)").bind(u.id, String(b.cat || "অন্যান্য").slice(0, 40), t, Date.now()).run();
+        if (!b.cat) return err("সমস্যার কারণ বেছে নিন।");
+        const imgs = await saveImgs(db, b.imgs);
+        const ex = JSON.stringify({ name: String(b.name || "").slice(0, 40), phone: String(b.phone || "").slice(0, 20), email: String(b.email || "").slice(0, 60), aff: String(b.aff || "").slice(0, 20), imgs });
+        await db.prepare("INSERT INTO tickets(uid,cat,txt,created,extra) VALUES(?,?,?,?,?)").bind(u.id, String(b.cat).slice(0, 60), t, Date.now(), ex).run();
         return J({ ok: true, msg: "টিকেট খোলা হয়েছে।" });
       }
       if (p === "tickets") {
@@ -442,7 +581,7 @@ export default {
         const fee = +(amt * s.wd_fee / 100).toFixed(2);
         const r = await db.prepare("UPDATE users SET bal=bal-? WHERE id=? AND bal>=?").bind(amt, u.id, amt).run();
         if (!r.meta.changes) return err("ব্যালেন্স যথেষ্ট নয়।");
-        await db.prepare("INSERT INTO wd(uid,amt,fee,method,num,created) VALUES(?,?,?,?,?,?)").bind(u.id, amt, fee, b.method, num, Date.now()).run();
+        await db.batch([db.prepare("INSERT INTO wd(uid,amt,fee,method,num,created) VALUES(?,?,?,?,?,?)").bind(u.id, amt, fee, b.method, num, Date.now()), led(db, u.id, -amt, "wd", b.method)]);
         return J({ ok: true, msg: "আবেদন জমা হয়েছে। ফি ৳" + fee + ", পাবেন ৳" + (amt - fee).toFixed(2) });
       }
       if (p === "wd/list") {
