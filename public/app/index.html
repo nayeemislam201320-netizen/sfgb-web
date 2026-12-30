@@ -1,5 +1,5 @@
 <!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Smart Future Global Business</title><link rel="icon" href="/app/logo-s.webp"><meta name="theme-color" content="#5b2a86"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Baloo+Da+2:wght@600;700;800&display=swap" rel="stylesheet">
+<title>Smart Future Global Business</title><link rel="icon" href="/app/logo-s.webp"><meta name="theme-color" content="#5b2a86"><link rel="manifest" href="/app/manifest.json"><link rel="apple-touch-icon" href="/app/icon-192.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Baloo+Da+2:wght@600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--p:#5b2a86;--p2:#3b1a5e;--p3:#8a4fc4;--pl:#efe6f8;--gold:#f6b93b;--bg:#f6f2fa;--tx:#22112f;--mu:#7a6a8a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;font-family:"Hind Siliguri",system-ui,"Noto Sans Bengali",sans-serif;background:var(--bg);color:var(--tx);padding-bottom:92px}
@@ -188,5 +188,5 @@ if(t=="post"){const p=CUR;const j=await api("jobs");A.innerHTML=`${back("project
 <h3>💼 চালু জব তালিকা</h3>${(j.list||[]).map(x=>`<div class="card"><b>${esc(x.title)}</b> ${x.pay?`<span class="pill">${esc(x.pay)}</span>`:""}<div class="txt m" style="margin:6px 0">${esc(x.descr)}</div><div class="m">👤 ${esc(x.name)} · 📞 ${esc(x.contact)}</div></div>`).join("")||'<div class="card m">এখনো কোনো জব নেই।</div>'}`;
 $("#sb").onclick=async()=>{const x=await api("job","POST",{title:$("#jt").value,descr:$("#jd").value,pay:$("#jp").value,contact:$("#jc").value});$("#er").innerHTML=msg(x);if(x.ok)setTimeout(()=>show("post"),1600)}}
 bind();if(t!="home")nav()}
-boot();
+boot();if("serviceWorker"in navigator)navigator.serviceWorker.register("/app/sw.js").catch(()=>{});
 </script></body></html>
