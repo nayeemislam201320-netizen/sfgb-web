@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /app/admin.html
 Disallow: /api/
-Sitemap: https://sfgb-web.nayeemislam2013-20.workers.dev/sitemap.xml
+Sitemap: https://sfgb-web.smartfuture-bd.workers.dev/sitemap.xml
