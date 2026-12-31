@@ -208,34 +208,37 @@ export default {
 
       if (p === "register" && m === "POST") {
         const b = await body(req);
-        const uname = String(b.uname || "").trim().toLowerCase();
+        const phone = String(b.phone || "").trim(), email = String(b.email || "").trim().toLowerCase().slice(0, 60);
+        const uname = phone;
         const name = String(b.name || "").trim().slice(0, 30);
         const pw = String(b.pw || "");
-        if (!/^[a-z0-9_]{4,20}$/.test(uname)) return err("ইউজারনেম ৪-২০ অক্ষর, শুধু a-z, 0-9, _ ব্যবহার করুন।");
+        if (!/^01\d{9}$/.test(phone)) return err("সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (01XXXXXXXXX)।");
+        if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err("ইমেইল ঠিক নেই।");
         if (name.length < 2) return err("নাম লিখুন।");
         if (pw.length < 6) return err("পাসওয়ার্ড কমপক্ষে ৬ অক্ষর দিন।");
         const ip = req.headers.get("cf-connecting-ip") || "";
         const same = await db.prepare("SELECT COUNT(*) c FROM users WHERE ip=? AND created>?").bind(ip, Date.now() - 864e5).first();
         if (same.c >= 3) return err("এই নেটওয়ার্ক থেকে আজ আর অ্যাকাউন্ট খোলা যাবে না।");
-        const ex = await db.prepare("SELECT id FROM users WHERE uname=?").bind(uname).first();
-        if (ex) return err("এই ইউজারনেম আগে থেকেই আছে।");
+        const ex = await db.prepare("SELECT id FROM users WHERE uname=? OR phone=? OR (?<>'' AND lower(email)=?)").bind(uname, phone, email, email).first();
+        if (ex) return err("এই মোবাইল নম্বর বা ইমেইলে আগে থেকেই অ্যাকাউন্ট আছে। লগইন করুন।");
         let ref = null;
         if (b.ref) { const rf = String(b.ref).trim().toLowerCase(); const r = await db.prepare("SELECT id FROM users WHERE lower(rcode)=? OR uname=?").bind(rf, rf).first(); if (r) ref = r.id; }
         const salt = rnd(8);
-        const ins = await db.prepare("INSERT INTO users(uname,name,salt,pw,ref_by,created,ip) VALUES(?,?,?,?,?,?,?)").bind(uname, name, salt, await hash(pw, salt), ref, Date.now(), ip).run();
+        const ins = await db.prepare("INSERT INTO users(uname,name,salt,pw,ref_by,created,ip,phone,email) VALUES(?,?,?,?,?,?,?,?,?)").bind(uname, name, salt, await hash(pw, salt), ref, Date.now(), ip, phone, email).run();
         await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT) WHERE id=?").bind(ins.meta.last_row_id).run();
         return J({ ok: true });
       }
       if (p === "login" && m === "POST") {
         const b = await body(req);
-        const u = await db.prepare("SELECT * FROM users WHERE uname=?").bind(String(b.uname || "").trim().toLowerCase()).first();
-        if (!u) return err("ইউজারনেম বা পাসওয়ার্ড ভুল।", 401);
+        const lid = String(b.uname || "").trim().toLowerCase();
+        const u = lid ? await db.prepare("SELECT * FROM users WHERE uname=? OR phone=? OR lower(email)=? LIMIT 1").bind(lid, lid, lid).first() : null;
+        if (!u) return err("মোবাইল/ইমেইল বা পাসওয়ার্ড ভুল।", 401);
         if (u.banned) return err("আপনার আইডি সাসপেন্ড করা হয়েছে। সাপোর্টে যোগাযোগ করুন।", 403);
         if (u.lock_until > Date.now()) return err("ভুল বেশি হওয়ায় ৩০ মিনিট লক।", 429);
         if ((await hash(String(b.pw || ""), u.salt)) !== u.pw) {
           const f = u.fails + 1;
           await db.prepare("UPDATE users SET fails=?, lock_until=? WHERE id=?").bind(f >= 5 ? 0 : f, f >= 5 ? Date.now() + 1800e3 : 0, u.id).run();
-          return err("ইউজারনেম বা পাসওয়ার্ড ভুল।", 401);
+          return err("মোবাইল/ইমেইল বা পাসওয়ার্ড ভুল।", 401);
         }
         await db.prepare("UPDATE users SET fails=0 WHERE id=?").bind(u.id).run();
         const tok = rnd(24);
