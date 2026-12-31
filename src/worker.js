@@ -1,6 +1,6 @@
 // SFGB web-only earning system: Cloudflare Worker + D1
 const DEF = { reward_typing: 0.10, reward_quiz: 0.10, daily_typing: 5, daily_quiz: 5,
-  daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 20, activation_required: 1 };
+  daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 20, welcome_bonus: 0, activation_required: 1 };
 
 const TEXTS = [
   "সততা ও পরিশ্রমই সফলতার প্রধান চাবিকাঠি।",
@@ -78,7 +78,7 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, hash TEXT UNIQUE, on_ INTEGER DEFAULT 1, created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, title TEXT, descr TEXT, pay TEXT, contact TEXT, st TEXT DEFAULT 'pending', created INTEGER)"),
   ]);
-  for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0", "rcode TEXT", "verified INTEGER DEFAULT 0", "phone TEXT", "email TEXT", "pm_method TEXT", "pm_num TEXT"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
+  for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0", "rcode TEXT", "verified INTEGER DEFAULT 0", "phone TEXT", "email TEXT", "welcomed INTEGER DEFAULT 0", "pm_method TEXT", "pm_num TEXT"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
   try { await db.prepare("ALTER TABLE tickets ADD COLUMN extra TEXT").run(); } catch (e) {}
   try { await db.prepare("ALTER TABLE wd ADD COLUMN fee_extra INTEGER DEFAULT 0").run(); } catch (e) {}
   await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT) WHERE rcode IS NULL OR rcode=''").run();
@@ -149,7 +149,7 @@ async function auth(req, db) {
 async function body(req) { try { return await req.json(); } catch { return {}; } }
 const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2), rcode: u.rcode, verified: !!u.verified, phone: u.phone || "", email: u.email || "", pm_method: u.pm_method || "", pm_num: u.pm_num || "", created: u.created, avatar: u.avatar ? "/api/img/" + u.avatar : "" });
 const led = (db, uid, amt, kind, note) => db.prepare("INSERT INTO ledger(uid,amt,kind,note,created) VALUES(?,?,?,?,?)").bind(uid, amt, kind, note || "", Date.now());
-const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত", gift: "গিফট কোড", mile: "গিফট বোর্ড", rc: "মোবাইল রিচার্জ", rcr: "রিচার্জ ফেরত" };
+const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত", gift: "গিফট কোড", mile: "গিফট বোর্ড", rc: "মোবাইল রিচার্জ", welcome: "ওয়েলকাম বোনাস", rcr: "রিচার্জ ফেরত" };
 const LINKS = ["tg", "fb", "yt", "wa", "fbg", "tgb", "wab", "proof", "web", "sup"];
 const PAGES = ["about", "founder", "privacy", "faq"];
 const saveImgs = async (db, arr) => {
@@ -190,6 +190,11 @@ async function refPay(db, uid, s) {
       led(db, u.ref_by, s.ref_bonus, "ref", ""),
     ]);
   }
+}
+async function welcome(db, uid, s) {
+  if (!(s.welcome_bonus > 0)) return;
+  const r = await db.prepare("UPDATE users SET welcomed=1, bal=bal+? WHERE id=? AND COALESCE(welcomed,0)=0").bind(s.welcome_bonus, uid).run();
+  if (r.meta.changes) await led(db, uid, s.welcome_bonus, "welcome", "").run();
 }
 async function proj(db, key) { return db.prepare("SELECT * FROM projects WHERE key=?").bind(key).first(); }
 function gate(u, s, pr) {
@@ -326,10 +331,11 @@ async function handle(req, env) {
         if (m === "POST") { await db.prepare("INSERT INTO audit(lvl,act,ip,created) VALUES(?,?,?,?)").bind(lvl, a, ip, Date.now()).run(); HC.t = 0; }
         if (lvl < 2 && ["set", "addbal", "admins", "aadd", "adel", "audit"].includes(a)) return err("এটা শুধু মূল অ্যাডমিন পারবেন।", 403);
         if (a === "stats") {
-          const u = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(bal),0) b FROM users").first();
+          const u = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(bal),0) b, COALESCE(SUM(earned),0) e FROM users").first();
+          const pa = await db.prepare("SELECT COUNT(*) c FROM projects WHERE on_=1").first();
           const sp = await db.prepare("SELECT amt FROM spend WHERE d=?").bind(day()).first();
           const w = await db.prepare("SELECT COUNT(*) c FROM wd WHERE st='pending'").first();
-          return J({ ok: true, users: u.c, owed: +u.b.toFixed(2), today_spent: sp ? sp.amt : 0, pending_wd: w.c, settings: s, level: lvl });
+          return J({ ok: true, users: u.c, earned: +u.e.toFixed(2), active_projects: pa.c, owed: +u.b.toFixed(2), today_spent: sp ? sp.amt : 0, pending_wd: w.c, settings: s, level: lvl });
         }
         if (a === "wd") {
           const r = await db.prepare("SELECT w.*, u.uname FROM wd w JOIN users u ON u.id=w.uid WHERE st='pending' ORDER BY w.id LIMIT 50").all();
@@ -442,13 +448,15 @@ async function handle(req, env) {
           const b = await body(req);
           const x = await db.prepare("SELECT * FROM actreq WHERE id=? AND st='pending'").bind(b.id).first();
           if (!x) return err("পাওয়া যায়নি।");
-          if (b.act === "ok") await db.batch([db.prepare("UPDATE actreq SET st='approved' WHERE id=?").bind(x.id), db.prepare("UPDATE users SET active=1 WHERE id=?").bind(x.uid)]);
+          if (b.act === "ok") { await db.batch([db.prepare("UPDATE actreq SET st='approved' WHERE id=?").bind(x.id), db.prepare("UPDATE users SET active=1 WHERE id=?").bind(x.uid)]); await welcome(db, x.uid, s); }
           else await db.prepare("UPDATE actreq SET st='rejected' WHERE id=?").bind(x.id).run();
           return J({ ok: true });
         }
         if (a === "activate" && m === "POST") {
           const b = await body(req);
-          await db.prepare("UPDATE users SET active=? WHERE uname=?").bind(b.on ? 1 : 0, String(b.uname || "").toLowerCase()).run();
+          const un = String(b.uname || "").toLowerCase();
+          await db.prepare("UPDATE users SET active=? WHERE uname=?").bind(b.on ? 1 : 0, un).run();
+          if (b.on) { const tu = await db.prepare("SELECT id FROM users WHERE uname=?").bind(un).first(); if (tu) await welcome(db, tu.id, s); }
           return J({ ok: true });
         }
         if (a === "tickets") {
@@ -473,6 +481,7 @@ async function handle(req, env) {
           if (!/^[A-Za-z0-9]{3,14}$/.test(rc)) return err("রেফার কোড ৩-১৪ অক্ষর (a-z, 0-9)।");
           const dup = await db.prepare("SELECT id FROM users WHERE lower(rcode)=? AND id<>?").bind(rc.toLowerCase(), u0.id).first();
           if (dup) return err("এই রেফার কোড অন্য ইউজারের আছে।");
+          if (b.active && !u0.active) await welcome(db, u0.id, s);
           await db.prepare("UPDATE users SET name=?, rcode=?, verified=?, active=?, phone=? WHERE id=?").bind(String(b.name || u0.name).slice(0, 30), rc, b.verified ? 1 : 0, b.active ? 1 : 0, String(b.phone || "").slice(0, 20), u0.id).run();
           return J({ ok: true });
         }
@@ -519,6 +528,44 @@ async function handle(req, env) {
           const r = await db.prepare("SELECT r.stars,r.txt,u.uname FROM reviews r JOIN users u ON u.id=r.uid ORDER BY r.created DESC LIMIT 30").all();
           return J({ ok: true, list: r.results });
         }
+        if (a === "chart") {
+          const since = Date.now() - 30 * 864e5;
+          const [u1, i1] = await db.batch([
+            db.prepare("SELECT CAST((created+21600000)/86400000 AS INTEGER) d, COUNT(*) c FROM users WHERE created>? GROUP BY d").bind(since),
+            db.prepare("SELECT CAST((created+21600000)/86400000 AS INTEGER) d, SUM(amt) c FROM ledger WHERE amt>0 AND kind NOT IN ('wdr','rcr') AND created>? GROUP BY d").bind(since),
+          ]);
+          return J({ ok: true, today: day(), users: u1.results, income: i1.results });
+        }
+        if (a === "activity") {
+          const [a1, a2, a3, a4, a5] = await db.batch([
+            db.prepare("SELECT name,created FROM users ORDER BY id DESC LIMIT 4"),
+            db.prepare("SELECT w.amt,w.created,u.name FROM wd w JOIN users u ON u.id=w.uid ORDER BY w.id DESC LIMIT 3"),
+            db.prepare("SELECT t.cat,t.created,u.name FROM tickets t JOIN users u ON u.id=t.uid ORDER BY t.id DESC LIMIT 3"),
+            db.prepare("SELECT r.amt,r.created,u.name FROM recharges r JOIN users u ON u.id=r.uid ORDER BY r.id DESC LIMIT 3"),
+            db.prepare("SELECT s.created,u.name,p.title FROM subs s JOIN users u ON u.id=s.uid JOIN projects p ON p.id=s.pid ORDER BY s.id DESC LIMIT 3"),
+          ]);
+          const L = [];
+          a1.results.forEach((x) => L.push({ t: x.created, i: "👤", x: x.name + " রেজিস্ট্রেশন করেছে" }));
+          a2.results.forEach((x) => L.push({ t: x.created, i: "💵", x: x.name + " ৳" + x.amt + " উইথড্র চেয়েছে" }));
+          a3.results.forEach((x) => L.push({ t: x.created, i: "🎧", x: x.name + " টিকেট খুলেছে: " + x.cat }));
+          a4.results.forEach((x) => L.push({ t: x.created, i: "📱", x: x.name + " ৳" + x.amt + " রিচার্জ চেয়েছে" }));
+          a5.results.forEach((x) => L.push({ t: x.created, i: "📥", x: x.name + " " + x.title + " জমা দিয়েছে" }));
+          L.sort((p1, p2) => p2.t - p1.t);
+          return J({ ok: true, list: L.slice(0, 8) });
+        }
+        if (a === "report") {
+          const t0 = new Date(Date.now() + 6 * 3600e3); t0.setUTCHours(0, 0, 0, 0);
+          const today = t0.getTime() - 6 * 3600e3, month = today - 29 * 864e5;
+          const g = async (from) => (await db.prepare("SELECT kind, COALESCE(SUM(amt),0) a, COUNT(*) n FROM ledger WHERE amt>0 AND kind NOT IN ('wdr','rcr') AND created>=? GROUP BY kind").bind(from).all()).results.map((x) => ({ label: KIND[x.kind] || x.kind, a: +x.a.toFixed(2), n: x.n }));
+          const pd = await db.prepare("SELECT COALESCE(SUM(amt),0) a, COUNT(*) n FROM wd WHERE st='paid'").first();
+          const pn = await db.prepare("SELECT COALESCE(SUM(amt),0) a, COUNT(*) n FROM wd WHERE st='pending'").first();
+          return J({ ok: true, today: await g(today), month: await g(month), all: await g(0), paid: pd, pending: pn });
+        }
+        if (a === "refrep") {
+          const r = await db.prepare("SELECT u.name,u.uname,u.rcode,u.ref_earn,(SELECT COUNT(*) FROM users x WHERE x.ref_by=u.id) refs,(SELECT COUNT(*) FROM users x WHERE x.ref_by=u.id AND x.ref_paid=1) qual FROM users u WHERE u.id IN (SELECT DISTINCT ref_by FROM users WHERE ref_by IS NOT NULL) ORDER BY refs DESC LIMIT 20").all();
+          return J({ ok: true, list: r.results });
+        }
+        if (a === "refresh") { SC.t = 0; HC.t = 0; return J({ ok: true }); }
         if (a === "audit") {
           const r = await db.prepare("SELECT lvl,act,ip,created FROM audit ORDER BY id DESC LIMIT 40").all();
           return J({ ok: true, list: r.results });
