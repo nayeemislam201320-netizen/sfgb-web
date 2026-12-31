@@ -73,6 +73,8 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS miles(id INTEGER PRIMARY KEY AUTOINCREMENT, need INTEGER, amt REAL, title TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS mile_claims(uid INTEGER, mid INTEGER, created INTEGER, PRIMARY KEY(uid,mid))"),
     db.prepare("CREATE TABLE IF NOT EXISTS recharges(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, op TEXT, num TEXT, amt REAL, fee REAL, st TEXT DEFAULT 'pending', created INTEGER)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS rl(k TEXT PRIMARY KEY, n INTEGER, w INTEGER, ts INTEGER)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, lvl INTEGER, act TEXT, ip TEXT, created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, hash TEXT UNIQUE, on_ INTEGER DEFAULT 1, created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, title TEXT, descr TEXT, pay TEXT, contact TEXT, st TEXT DEFAULT 'pending', created INTEGER)"),
   ]);
@@ -196,8 +198,32 @@ function gate(u, s, pr) {
   return null;
 }
 
+function secure(res, path) {
+  const r = new Response(res.body, res), h = r.headers;
+  h.set("x-content-type-options", "nosniff");
+  h.set("referrer-policy", "strict-origin-when-cross-origin");
+  h.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  h.set("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=()");
+  if (path.startsWith("/legacy")) return r;
+  const admin = path.startsWith("/app/admin");
+  h.set("content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors " + (admin ? "'none'" : "'self' https://web.telegram.org https://*.telegram.org"));
+  if (admin) h.set("x-frame-options", "DENY");
+  return r;
+}
+async function rlimit(db, key, max, winMs) {
+  const w = Math.floor(Date.now() / winMs);
+  const r = await db.prepare("INSERT INTO rl(k,n,w,ts) VALUES(?,1,?,?) ON CONFLICT(k) DO UPDATE SET n=CASE WHEN w=? THEN n+1 ELSE 1 END, w=?, ts=? RETURNING n").bind(key, w, Date.now(), w, w, Date.now()).first();
+  return r.n > max;
+}
+let HC = { t: 0, v: null };
 export default {
   async fetch(req, env) {
+    const res = await handle(req, env);
+    return secure(res, new URL(req.url).pathname);
+  },
+};
+async function handle(req, env) {
+  {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     const db = env.DB;
@@ -205,7 +231,19 @@ export default {
       await init(db);
       const p = url.pathname.slice(5), m = req.method;
       const s = await settings(db);
+      if (Math.random() < 0.005) {
+        const now = Date.now();
+        await db.batch([
+          db.prepare("DELETE FROM tasks WHERE started<?").bind(now - 2 * 864e5),
+          db.prepare("DELETE FROM sess WHERE exp<?").bind(now),
+          db.prepare("DELETE FROM rl WHERE ts<?").bind(now - 36e5 * 3),
+          db.prepare("DELETE FROM audit WHERE created<?").bind(now - 90 * 864e5),
+          db.prepare("DELETE FROM daily WHERE d<?").bind(day() - 3),
+        ]);
+      }
+      const ip = req.headers.get("cf-connecting-ip") || "";
 
+      if ((p === "register" || p === "login") && m === "POST" && (await rlimit(db, p[0] + ":" + ip, p === "login" ? 25 : 12, p === "login" ? 300e3 : 3600e3))) return err("অনেক বেশি চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।", 429);
       if (p === "register" && m === "POST") {
         const b = await body(req);
         const phone = String(b.phone || "").trim(), email = String(b.email || "").trim().toLowerCase().slice(0, 60);
@@ -247,11 +285,13 @@ export default {
       }
 
       if (p === "home") {
+        if (HC.v && Date.now() - HC.t < 60000) return J(HC.v);
         const b = await db.prepare("SELECT id,img,link,title FROM banners ORDER BY id DESC LIMIT 6").all();
         const n = await db.prepare("SELECT id,txt,created FROM notices ORDER BY id DESC LIMIT 10").all();
         const l = await db.prepare("SELECT k,v FROM settings WHERE k LIKE 'link_%'").all();
         const links = {}; for (const x of l.results) links[x.k.slice(5)] = x.v;
-        return J({ ok: true, banners: b.results.map((x) => ({ ...x, img: "/api/img/" + x.img })), notices: n.results, links });
+        HC = { t: Date.now(), v: { ok: true, banners: b.results.map((x) => ({ ...x, img: "/api/img/" + x.img })), notices: n.results, links } };
+        return J(HC.v);
       }
       if (p.startsWith("img/")) {
         const r = await db.prepare("SELECT mime,data FROM media WHERE id=?").bind(p.slice(4)).first();
@@ -271,6 +311,8 @@ export default {
       }
       if (p.startsWith("admin/")) {
         const ak = req.headers.get("x-admin-key") || "";
+        const bk = await db.prepare("SELECT n,w FROM rl WHERE k=?").bind("a:" + ip).first();
+        if (bk && bk.w === Math.floor(Date.now() / 1800e3) && bk.n >= 10) return err("অনেক ভুল চেষ্টা। ৩০ মিনিট পরে আবার চেষ্টা করুন।", 429);
         let lvl = 0;
         if (env.ADMIN_KEY && ak === env.ADMIN_KEY) lvl = 2;
         else if (ak) {
@@ -279,9 +321,10 @@ export default {
           else if (SUB_HASHES.includes(h)) lvl = 1;
           else if (await db.prepare("SELECT id FROM admins WHERE hash=? AND on_=1").bind(h).first()) lvl = 1;
         }
-        if (!lvl) return err("অনুমতি নেই।", 403);
+        if (!lvl) { await rlimit(db, "a:" + ip, 1000, 1800e3); return err("অনুমতি নেই।", 403); }
         const a = p.slice(6);
-        if (lvl < 2 && ["set", "addbal", "admins", "aadd", "adel"].includes(a)) return err("এটা শুধু মূল অ্যাডমিন পারবেন।", 403);
+        if (m === "POST") { await db.prepare("INSERT INTO audit(lvl,act,ip,created) VALUES(?,?,?,?)").bind(lvl, a, ip, Date.now()).run(); HC.t = 0; }
+        if (lvl < 2 && ["set", "addbal", "admins", "aadd", "adel", "audit"].includes(a)) return err("এটা শুধু মূল অ্যাডমিন পারবেন।", 403);
         if (a === "stats") {
           const u = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(bal),0) b FROM users").first();
           const sp = await db.prepare("SELECT amt FROM spend WHERE d=?").bind(day()).first();
@@ -474,6 +517,10 @@ export default {
         }
         if (a === "reviews") {
           const r = await db.prepare("SELECT r.stars,r.txt,u.uname FROM reviews r JOIN users u ON u.id=r.uid ORDER BY r.created DESC LIMIT 30").all();
+          return J({ ok: true, list: r.results });
+        }
+        if (a === "audit") {
+          const r = await db.prepare("SELECT lvl,act,ip,created FROM audit ORDER BY id DESC LIMIT 40").all();
           return J({ ok: true, list: r.results });
         }
         if (a === "admins") {
@@ -798,7 +845,7 @@ export default {
       }
       return err("অজানা", 404);
     } catch (e) {
-      return err("সার্ভার ত্রুটি: " + e.message, 500);
+      return err("সার্ভার ত্রুটি। একটু পরে আবার চেষ্টা করুন।", 500);
     }
-  },
-};
+  }
+}
