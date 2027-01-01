@@ -1,6 +1,6 @@
 // SFGB web-only earning system: Cloudflare Worker + D1
 const DEF = { reward_typing: 0.10, reward_quiz: 0.10, daily_typing: 5, daily_quiz: 5,
-  daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 20, welcome_bonus: 0, activation_required: 1 };
+  ticket_daily: 5, auto_activate: 1, ref_daily_typing: 55, ref_daily_quiz: 55, ref_unlock: 1, daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 20, welcome_bonus: 0, activation_required: 1 };
 
 const TEXTS = [
   "সততা ও পরিশ্রমই সফলতার প্রধান চাবিকাঠি।",
@@ -54,7 +54,7 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, mime TEXT, data TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS banners(id INTEGER PRIMARY KEY AUTOINCREMENT, img TEXT, link TEXT, title TEXT)"),
-    db.prepare("CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, txt TEXT, created INTEGER)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, txt TEXT, created INTEGER, img TEXT)"),
   ]);
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, emoji TEXT, title TEXT, descr TEXT, rate REAL DEFAULT 0, fields TEXT DEFAULT '[]', note TEXT DEFAULT '', kind TEXT DEFAULT 'form', on_ INTEGER DEFAULT 0, ord INTEGER DEFAULT 0)"),
@@ -102,6 +102,8 @@ async function init(db) {
     await db.batch(seed.map((x, i) => db.prepare("INSERT INTO projects(key,emoji,title,descr,rate,fields,note,kind,on_,ord) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(...x, i)));
   }
   try { await db.prepare("ALTER TABLE users ADD COLUMN avatar TEXT").run(); } catch (e) {}
+  try { await db.prepare("ALTER TABLE notices ADD COLUMN img TEXT").run(); } catch (e) {}
+  try { await db.prepare("ALTER TABLE projects ADD COLUMN img TEXT").run(); } catch (e) {}
   await db.batch([
     db.prepare("CREATE INDEX IF NOT EXISTS ix_users_ref ON users(ref_by)"),
     db.prepare("CREATE INDEX IF NOT EXISTS ix_sess_uid ON sess(uid)"),
@@ -118,6 +120,14 @@ async function init(db) {
       db.prepare("UPDATE projects SET kind='gift', on_=1, descr='গিফট কোড লিখে বোনাস নিন।' WHERE key='gift' AND kind='form'"),
       db.prepare("UPDATE projects SET kind='post', on_=1, descr='আপনার কাজের জব পোস্ট করুন, অ্যাডমিন অনুমোদন দিলে তালিকায় আসবে।' WHERE key='jobpost' AND kind='form'"),
       db.prepare("INSERT INTO settings(k,v) VALUES('mig1','1')"),
+    ]);
+  }
+  const mg3 = await db.prepare("SELECT v FROM settings WHERE k='mig3'").first();
+  if (!mg3) {
+    await db.batch([
+      db.prepare("INSERT INTO miles(need,amt,title) VALUES(10,1,'১০ জন রেফার বোনাস')"),
+      db.prepare("INSERT INTO miles(need,amt,title) VALUES(50,10,'৫০ জন রেফার বোনাস')"),
+      db.prepare("INSERT INTO settings(k,v) VALUES('mig3','1')"),
     ]);
   }
   const mg2 = await db.prepare("SELECT v FROM settings WHERE k='mig2'").first();
@@ -151,7 +161,7 @@ const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixe
 const led = (db, uid, amt, kind, note) => db.prepare("INSERT INTO ledger(uid,amt,kind,note,created) VALUES(?,?,?,?,?)").bind(uid, amt, kind, note || "", Date.now());
 const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত", gift: "গিফট কোড", mile: "গিফট বোর্ড", rc: "মোবাইল রিচার্জ", welcome: "ওয়েলকাম বোনাস", rcr: "রিচার্জ ফেরত" };
 const LINKS = ["tg", "fb", "yt", "wa", "fbg", "tgb", "wab", "proof", "web", "sup"];
-const PAGES = ["about", "founder", "privacy", "faq"];
+const PAGES = ["about", "founder", "privacy", "faq", "greet_morning", "greet_noon", "greet_afternoon", "greet_evening", "greet_night"];
 const saveImgs = async (db, arr) => {
   const ids = [], st = [];
   for (const x of (Array.isArray(arr) ? arr : []).slice(0, 4)) {
@@ -195,6 +205,10 @@ async function welcome(db, uid, s) {
   if (!(s.welcome_bonus > 0)) return;
   const r = await db.prepare("UPDATE users SET welcomed=1, bal=bal+? WHERE id=? AND COALESCE(welcomed,0)=0").bind(s.welcome_bonus, uid).run();
   if (r.meta.changes) await led(db, uid, s.welcome_bonus, "welcome", "").run();
+}
+async function boost(db, u, s) {
+  const q = await db.prepare("SELECT COUNT(*) c FROM users WHERE ref_by=? AND ref_paid=1").bind(u.id).first();
+  if (q.c >= s.ref_unlock) { s.daily_typing = Math.max(s.daily_typing, s.ref_daily_typing); s.daily_quiz = Math.max(s.daily_quiz, s.ref_daily_quiz); }
 }
 async function proj(db, key) { return db.prepare("SELECT * FROM projects WHERE key=?").bind(key).first(); }
 function gate(u, s, pr) {
@@ -268,7 +282,8 @@ async function handle(req, env) {
         if (b.ref) { const rf = String(b.ref).trim().toLowerCase(); const r = await db.prepare("SELECT id FROM users WHERE lower(rcode)=? OR uname=?").bind(rf, rf).first(); if (r) ref = r.id; }
         const salt = rnd(8);
         const ins = await db.prepare("INSERT INTO users(uname,name,salt,pw,ref_by,created,ip,phone,email) VALUES(?,?,?,?,?,?,?,?,?)").bind(uname, name, salt, await hash(pw, salt), ref, Date.now(), ip, phone, email).run();
-        await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT) WHERE id=?").bind(ins.meta.last_row_id).run();
+        await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT), active=? WHERE id=?").bind(s.auto_activate ? 1 : 0, ins.meta.last_row_id).run();
+        if (s.auto_activate) await welcome(db, ins.meta.last_row_id, s);
         return J({ ok: true });
       }
       if (p === "login" && m === "POST") {
@@ -292,10 +307,10 @@ async function handle(req, env) {
       if (p === "home") {
         if (HC.v && Date.now() - HC.t < 60000) return J(HC.v);
         const b = await db.prepare("SELECT id,img,link,title FROM banners ORDER BY id DESC LIMIT 6").all();
-        const n = await db.prepare("SELECT id,txt,created FROM notices ORDER BY id DESC LIMIT 10").all();
+        const n = await db.prepare("SELECT id,txt,created,img FROM notices ORDER BY id DESC LIMIT 10").all();
         const l = await db.prepare("SELECT k,v FROM settings WHERE k LIKE 'link_%'").all();
         const links = {}; for (const x of l.results) links[x.k.slice(5)] = x.v;
-        HC = { t: Date.now(), v: { ok: true, banners: b.results.map((x) => ({ ...x, img: "/api/img/" + x.img })), notices: n.results, links } };
+        HC = { t: Date.now(), v: { ok: true, banners: b.results.map((x) => ({ ...x, img: "/api/img/" + x.img })), notices: n.results.map((x) => ({ id: x.id, txt: x.txt, created: x.created, img: x.img ? "/api/img/" + x.img : "" })), links } };
         return J(HC.v);
       }
       if (p.startsWith("img/")) {
@@ -388,12 +403,17 @@ async function handle(req, env) {
           const b = await body(req);
           const t = String(b.txt || "").trim().slice(0, 400);
           if (t.length < 3) return err("নোটিশ লিখুন।");
-          await db.prepare("INSERT INTO notices(txt,created) VALUES(?,?)").bind(t, Date.now()).run();
+          const ids = b.data ? await saveImgs(db, [{ mime: b.mime, data: b.data }]) : [];
+          await db.prepare("INSERT INTO notices(txt,created,img) VALUES(?,?,?)").bind(t, Date.now(), ids[0] || null).run();
+          HC.t = 0;
           return J({ ok: true });
         }
         if (a === "noticedel" && m === "POST") {
           const b = await body(req);
+          const r = await db.prepare("SELECT img FROM notices WHERE id=?").bind(b.id).first();
           await db.prepare("DELETE FROM notices WHERE id=?").bind(b.id).run();
+          if (r && r.img) await db.prepare("DELETE FROM media WHERE id=?").bind(r.img).run();
+          HC.t = 0;
           return J({ ok: true });
         }
         if (a === "link" && m === "POST") {
@@ -404,6 +424,17 @@ async function handle(req, env) {
         }
         if (a === "projects") {
           const r = await db.prepare("SELECT * FROM projects ORDER BY ord,id").all();
+          return J({ ok: true, list: r.results });
+        }
+        if (a === "pimg" && m === "POST") {
+          const b = await body(req);
+          const ids = b.data ? await saveImgs(db, [{ mime: b.mime, data: b.data }]) : [];
+          if (b.data && !ids.length) return err("ছবি ছোট (৪৫০KB-র নিচে) jpg/png দিন।");
+          await db.prepare("UPDATE projects SET img=? WHERE id=?").bind(ids[0] || null, b.id).run();
+          return J({ ok: true });
+        }
+        if (a === "jobsall") {
+          const r = await db.prepare("SELECT j.*, u.uname FROM jobs j JOIN users u ON u.id=j.uid ORDER BY j.id DESC LIMIT 100").all();
           return J({ ok: true, list: r.results });
         }
         if (a === "pset" && m === "POST") {
@@ -470,8 +501,9 @@ async function handle(req, env) {
         }
         if (a === "users") {
           const q = "%" + String(url.searchParams.get("q") || "").trim().toLowerCase() + "%";
-          const r = await db.prepare("SELECT u.id,u.uname,u.name,u.rcode,u.bal,u.active,u.verified,u.banned,u.phone,u.created,(SELECT COUNT(*) FROM users x WHERE x.ref_by=u.id) refs FROM users u WHERE lower(u.uname) LIKE ? OR lower(u.name) LIKE ? OR lower(u.rcode) LIKE ? OR u.phone LIKE ? ORDER BY u.id DESC LIMIT 25").bind(q, q, q, q).all();
-          return J({ ok: true, list: r.results });
+          const r = await db.prepare("SELECT u.id,u.uname,u.name,u.rcode,u.bal,u.active,u.verified,u.banned,u.phone,u.created,(SELECT COUNT(*) FROM users x WHERE x.ref_by=u.id) refs FROM users u WHERE lower(u.uname) LIKE ? OR lower(u.name) LIKE ? OR lower(u.rcode) LIKE ? OR u.phone LIKE ? ORDER BY u.id DESC LIMIT 30 OFFSET ?").bind(q, q, q, q, Math.max(0, parseInt(url.searchParams.get("off")) || 0)).all();
+          const tot = await db.prepare("SELECT COUNT(*) c FROM users").first();
+          return J({ ok: true, list: r.results, total: tot.c });
         }
         if (a === "uedit" && m === "POST") {
           const b = await body(req);
@@ -651,7 +683,7 @@ async function handle(req, env) {
         }
         if (a === "content") {
           const bn = await db.prepare("SELECT id,img,title FROM banners ORDER BY id DESC").all();
-          const nt = await db.prepare("SELECT id,txt FROM notices ORDER BY id DESC LIMIT 20").all();
+          const nt = await db.prepare("SELECT id,txt,img FROM notices ORDER BY id DESC LIMIT 20").all();
           return J({ ok: true, banners: bn.results, notices: nt.results });
         }
         return err("অজানা", 404);
@@ -659,6 +691,7 @@ async function handle(req, env) {
 
       const u = await auth(req, db);
       if (!u) return err("আবার লগইন করুন।", 401);
+      if (p === "me" || p.startsWith("task/")) await boost(db, u, s);
 
       if (p === "me") {
         const d0 = day();
@@ -829,8 +862,8 @@ async function handle(req, env) {
         return J({ ok: true, correct: true, got: s.reward_quiz });
       }
       if (p === "projects") {
-        const r = await db.prepare("SELECT key,emoji,title,descr,rate,fields,note,kind,on_ FROM projects ORDER BY ord,id").all();
-        return J({ ok: true, list: r.results.map((x) => ({ ...x, fields: JSON.parse(x.fields || "[]"), on: !!x.on_ })), active: !!u.active, need_active: !!s.activation_required });
+        const r = await db.prepare("SELECT key,emoji,title,descr,rate,fields,note,kind,on_,img FROM projects ORDER BY ord,id").all();
+        return J({ ok: true, list: r.results.map((x) => ({ ...x, img: x.img ? "/api/img/" + x.img : "", fields: JSON.parse(x.fields || "[]"), on: !!x.on_ })), active: !!u.active, need_active: !!s.activation_required });
       }
       if (p === "submit" && m === "POST") {
         const b = await body(req);
@@ -852,6 +885,7 @@ async function handle(req, env) {
       if (p === "activate" && m === "POST") {
         const b = await body(req);
         if (u.active) return err("আইডি আগেই একটিভ।");
+        if (s.auto_activate) { await db.prepare("UPDATE users SET active=1 WHERE id=?").bind(u.id).run(); await welcome(db, u.id, s); return J({ ok: true, msg: "✅ আপনার আইডি একটিভ হয়েছে।" }); }
         const ph = String(b.phone || "").trim();
         if (!/^01\d{9}$/.test(ph)) return err("সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন।");
         const ex = await db.prepare("SELECT id FROM actreq WHERE uid=? AND st='pending'").bind(u.id).first();
@@ -863,7 +897,7 @@ async function handle(req, env) {
         const b = await body(req), t = String(b.txt || "").trim().slice(0, 800);
         if (t.length < 5) return err("সমস্যাটি বিস্তারিত লিখুন।");
         const c = await db.prepare("SELECT COUNT(*) c FROM tickets WHERE uid=? AND created>?").bind(u.id, Date.now() - 864e5).first();
-        if (c.c >= 5) return err("আজকের টিকেটের সীমা শেষ।");
+        if (c.c >= s.ticket_daily) return err("আজকের টিকেটের সীমা (" + s.ticket_daily + "টি) শেষ। কাল আবার চেষ্টা করুন।");
         if (!b.cat) return err("সমস্যার কারণ বেছে নিন।");
         const imgs = await saveImgs(db, b.imgs);
         const ex = JSON.stringify({ name: String(b.name || "").slice(0, 40), phone: String(b.phone || "").slice(0, 20), email: String(b.email || "").slice(0, 60), aff: String(b.aff || "").slice(0, 20), imgs });
