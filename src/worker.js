@@ -846,9 +846,14 @@ async function handle(req, env) {
         const pr = await proj(db, "typing"), g = gate(u, s, pr); if (g) return err(g);
         s.reward_typing = pr.rate;
         if ((await count(db, u.id, "typing")) >= s.daily_typing) return err("আজকের টাইপিং সীমা শেষ।");
-        const id = rnd(8), text = TEXTS[Math.floor(Math.random() * TEXTS.length)];
-        await db.prepare("INSERT INTO tasks(id,uid,kind,ans,started) VALUES(?,?,?,?,?)").bind(id, u.id, "typing", text, Date.now()).run();
-        return J({ ok: true, id, text, reward: s.reward_typing });
+        const id = rnd(8), R = (a, b) => a + Math.floor(Math.random() * (b - a + 1)), op = R(0, 3);
+        let x, y, q, ans;
+        if (op === 0) { x = R(10, 99); y = R(10, 99); q = x + " + " + y; ans = x + y; }
+        else if (op === 1) { x = R(30, 99); y = R(10, x - 1); q = x + " - " + y; ans = x - y; }
+        else if (op === 2) { x = R(3, 15); y = R(3, 12); q = x + " × " + y; ans = x * y; }
+        else { y = R(2, 12); ans = R(2, 15); x = y * ans; q = x + " ÷ " + y; }
+        await db.prepare("INSERT INTO tasks(id,uid,kind,ans,started) VALUES(?,?,?,?,?)").bind(id, u.id, "typing", String(ans), Date.now()).run();
+        return J({ ok: true, id, q, reward: s.reward_typing });
       }
       if (p === "task/typing" && m === "POST") {
         const pr = await proj(db, "typing"), g = gate(u, s, pr); if (g) return err(g);
@@ -858,8 +863,8 @@ async function handle(req, env) {
         if (!t) return err("টাস্ক পাওয়া যায়নি।");
         await db.prepare("UPDATE tasks SET done=1 WHERE id=?").bind(t.id).run();
         const secs = (Date.now() - t.started) / 1000, typed = String(b.text || "").trim();
-        if (secs < Math.max(4, t.ans.length / 9)) return err("খুব দ্রুত জমা — রিওয়ার্ড নেই।");
-        if (typed !== t.ans) return err("লেখা হুবহু মেলেনি। আবার চেষ্টা করুন।");
+        if (secs < 1.5) return err("খুব দ্রুত জমা — রিওয়ার্ড নেই।");
+        if (typed.replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d)) !== t.ans) return err("উত্তর ভুল হয়েছে। আবার চেষ্টা করুন।");
         if ((await count(db, u.id, "typing")) >= s.daily_typing) return err("আজকের সীমা শেষ।");
         if (!(await credit(db, u.id, s.reward_typing, s, "typing"))) return err("আজকের মোট বাজেট শেষ। কাল আসুন।");
         return J({ ok: true, got: s.reward_typing });
