@@ -122,6 +122,13 @@ async function init(db) {
       db.prepare("INSERT INTO settings(k,v) VALUES('mig1','1')"),
     ]);
   }
+  const mg4 = await db.prepare("SELECT v FROM settings WHERE k='mig4'").first();
+  if (!mg4) {
+    const L = [["dailytarget", "🎯", "ডেইলি টার্গেট", "প্রতিদিনের লক্ষ্য পূরণ করে বোনাস।"], ["weeklytarget", "🏁", "সাপ্তাহিক টার্গেট", "সাপ্তাহিক লক্ষ্য পূরণ করে বোনাস।"], ["adview", "📺", "অ্যাড ভিউ", "বিজ্ঞাপন দেখে আয়।"], ["spin", "🎡", "স্পিন বোনাস", "প্রতিদিন স্পিন করে বোনাস।"], ["leader", "🏆", "সেরা রেফার বোর্ড", "সেরা রেফারারদের তালিকা।"], ["quran", "🕌", "কুরআন শিক্ষা", "কুরআন শেখার কোর্স।"]];
+    const st = L.map((x, i) => db.prepare("INSERT OR IGNORE INTO projects(emoji,title,descr,rate,fields,note,kind,on_,key,ord) VALUES(?,?,?,0,'[]','','form',0,?,?)").bind(x[1], x[2], x[3], x[0], 90 + i));
+    st.push(db.prepare("INSERT INTO settings(k,v) VALUES('mig4','1')"));
+    await db.batch(st);
+  }
   const mg3 = await db.prepare("SELECT v FROM settings WHERE k='mig3'").first();
   if (!mg3) {
     await db.batch([
