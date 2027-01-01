@@ -1,6 +1,6 @@
 // SFGB web-only earning system: Cloudflare Worker + D1
 const DEF = { reward_typing: 0.10, reward_quiz: 0.10, daily_typing: 5, daily_quiz: 5,
-  ticket_daily: 5, auto_activate: 1, ref_daily_typing: 55, ref_daily_quiz: 55, ref_unlock: 1, daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 20, welcome_bonus: 0, activation_required: 1 };
+  ticket_daily: 5, auto_activate: 1, ref_gen_first: 50, ref_gen_step: 5, ref_limit_cap: 100, daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 5, welcome_bonus: 0, activation_required: 1 };
 
 const TEXTS = [
   "সততা ও পরিশ্রমই সফলতার প্রধান চাবিকাঠি।",
@@ -206,9 +206,26 @@ async function welcome(db, uid, s) {
   const r = await db.prepare("UPDATE users SET welcomed=1, bal=bal+? WHERE id=? AND COALESCE(welcomed,0)=0").bind(s.welcome_bonus, uid).run();
   if (r.meta.changes) await led(db, uid, s.welcome_bonus, "welcome", "").run();
 }
+const BC = new Map();
 async function boost(db, u, s) {
-  const q = await db.prepare("SELECT COUNT(*) c FROM users WHERE ref_by=? AND ref_paid=1").bind(u.id).first();
-  if (q.c >= s.ref_unlock) { s.daily_typing = Math.max(s.daily_typing, s.ref_daily_typing); s.daily_quiz = Math.max(s.daily_quiz, s.ref_daily_quiz); }
+  // Daily-limit boost only (no money moves up the chain): each generation (up to 10) that has at least one
+  // qualified member adds a shrinking number of extra daily tasks. Owner-budget funded, capped.
+  let add = BC.get(u.id);
+  if (!add || Date.now() - add.t > 300000) {
+    let ids = [u.id], sum = 0;
+    for (let g = 1; g <= 10 && ids.length; g++) {
+      const r = await db.prepare("SELECT id,ref_paid FROM users WHERE ref_by IN (" + ids.map(() => "?").join(",") + ") LIMIT 300").bind(...ids).all();
+      if (!r.results.length) break;
+      if (r.results.some((x) => x.ref_paid)) sum += Math.max(0, s.ref_gen_first - s.ref_gen_step * (g - 1));
+      ids = r.results.map((x) => x.id);
+    }
+    add = { t: Date.now(), sum };
+    BC.set(u.id, add);
+    if (BC.size > 5000) BC.clear();
+  }
+  const cap = s.ref_limit_cap;
+  s.daily_typing = Math.min(cap, s.daily_typing + add.sum);
+  s.daily_quiz = Math.min(cap, s.daily_quiz + add.sum);
 }
 async function proj(db, key) { return db.prepare("SELECT * FROM projects WHERE key=?").bind(key).first(); }
 function gate(u, s, pr) {
