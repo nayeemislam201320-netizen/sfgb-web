@@ -1,6 +1,6 @@
 // SFGB web-only earning system: Cloudflare Worker + D1
 const DEF = { reward_typing: 0.10, reward_quiz: 0.10, daily_typing: 5, daily_quiz: 5,
-  ticket_daily: 5, auto_activate: 1, ref_gen_first: 50, ref_gen_step: 5, ref_limit_cap: 100, daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 1, ref_threshold: 5, welcome_bonus: 0, activation_required: 1 };
+  ticket_daily: 5, auto_activate: 1, ref_gen_first: 50, ref_gen_step: 5, ref_limit_cap: 100, daily_budget: 100, min_wd: 50, wd_fee: 0, wd_fee_flat: 6, recharge_min: 20, recharge_fee: 2, ref_bonus: 0, ref_threshold: 5, welcome_bonus: 0, activation_required: 1 };
 
 const TEXTS = [
   "সততা ও পরিশ্রমই সফলতার প্রধান চাবিকাঠি।",
