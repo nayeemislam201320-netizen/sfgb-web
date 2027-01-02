@@ -146,6 +146,15 @@ async function init(db) {
       db.prepare("INSERT INTO settings(k,v) VALUES('mig2','1')"),
     ]);
   }
+  const instaCatalog = await db.prepare("SELECT v FROM settings WHERE k='sfgb_instagram_safe_catalog_v1'").first();
+  if (!instaCatalog) {
+    await db.prepare("UPDATE projects SET descr=?, fields=?, note=? WHERE key='insta'").bind(
+      "Instagram-সম্পর্কিত অনুমোদিত ডিজিটাল সার্ভিসের জন্য অর্ডার জমা দিন। অ্যাকাউন্ট কেনাবেচা বা লগইন তথ্য সংগ্রহ করা হয় না।",
+      JSON.stringify(["সার্ভিসের ধরন", "Instagram প্রোফাইল/পোস্টের লিংক", "কাজের বিবরণ", "যোগাযোগের তথ্য"]),
+      "নিরাপত্তা: পাসওয়ার্ড, OTP, 2FA কোড, Cookies বা ব্যাকআপ কোড দেবেন না। শুধু নিজের বা অনুমতিপ্রাপ্ত প্রোফাইলের বৈধ সার্ভিসের অর্ডার দিন।"
+    ).run();
+    await db.prepare("INSERT INTO settings(k,v) VALUES('sfgb_instagram_safe_catalog_v1','1')").run();
+  }
   ready = true;
 }
 let SC = { t: 0, v: null };
