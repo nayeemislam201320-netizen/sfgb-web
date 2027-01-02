@@ -155,6 +155,37 @@ async function init(db) {
     ).run();
     await db.prepare("INSERT INTO settings(k,v) VALUES('sfgb_instagram_safe_catalog_v1','1')").run();
   }
+  // SFGB 20-project catalogue migration: existing users and submissions are preserved.
+  const catalogV1 = await db.prepare("SELECT v FROM settings WHERE k='sfgb_catalog20_v1'").first();
+  if (!catalogV1) {
+    const catalog = [
+      ["recharge","📱","Mobile Recharge","বৈধ মোবাইল রিচার্জ অর্ডার জমা দিন।",0,"[]","","recharge",1,1],
+      ["drive","💽","Drive Offer","ড্রাইভ অফারের জন্য অর্ডার ও যোগাযোগের তথ্য জমা দিন।",0,JSON.stringify(["অফারের ধরন","যোগাযোগের তথ্য","বিবরণ"]),"পাসওয়ার্ড বা OTP দেবেন না।","form",1,2],
+      ["reselling","🛍️","Reselling","রিসেলিং অর্ডার বা বিক্রির কাজের তথ্য জমা দিন।",0,JSON.stringify(["পণ্যের/সেবার নাম","অর্ডার বা রেফারেন্স","বিবরণ"]),"শুধু অনুমোদিত পণ্য ও সেবা তালিকাভুক্ত করুন।","form",1,3],
+      ["vendorship","🏪","Vendorship","ভেন্ডর আবেদন ও ব্যবসায়িক তথ্য জমা দিন।",0,JSON.stringify(["প্রতিষ্ঠানের নাম","যোগাযোগের তথ্য","আবেদনের বিবরণ"]),"ব্যক্তিগত ব্যাংক/কার্ড তথ্য জমা দেবেন না।","form",1,4],
+      ["micro","📋","Micro Job","ছোট কাজ সম্পন্ন করে প্রমাণ জমা দিন।",0,JSON.stringify(["কাজের বিবরণ","কাজের প্রমাণের লিংক"]),"শুধু নিজের করা কাজের প্রমাণ দিন।","form",1,5],
+      ["jobpost","📢","Job Post","কাজের বিজ্ঞাপন জমা দিন; অনুমোদনের পর প্রকাশ হবে।",0,JSON.stringify(["জবের শিরোনাম","বিস্তারিত","পারিশ্রমিক","যোগাযোগ"]),"ভুয়া বা বিভ্রান্তিকর কাজ পোস্ট করবেন না।","post",1,6],
+      ["quiz","🎯","Quiz Job","কুইজে অংশ নিন।",0,"[]","","quiz",1,7],
+      ["typing","⌨️","Typing Job","টাইপিং টাস্ক সম্পন্ন করুন।",0,"[]","","typing",1,8],
+      ["facebook","📣","SMM Work","অনুমোদিত সোশ্যাল মিডিয়া কনটেন্ট/মার্কেটিং কাজের অর্ডার দিন।",0,JSON.stringify(["সার্ভিসের ধরন","পাবলিক পোস্ট/প্রোফাইল লিংক","কাজের বিবরণ"]),"পাসওয়ার্ড, OTP বা লগইন কোড দেবেন না; ভুয়া এনগেজমেন্ট নয়।","form",1,9],
+      ["webservice","🌐","Web Service","ওয়েব ডিজাইন বা ডেভেলপমেন্ট কাজের অনুরোধ জমা দিন।",0,JSON.stringify(["সেবার ধরন","ওয়েবসাইট/প্রজেক্ট লিংক","প্রয়োজনীয় কাজ"]),"অন্যের অ্যাকাউন্টের গোপন তথ্য দেবেন না।","form",1,10],
+      ["dailytarget","🎯","Daily Target","দৈনিক কাজের লক্ষ্য ও অগ্রগতি দেখুন।",0,"[]","","form",1,11],
+      ["weeklytarget","🏁","Weekly Target","সাপ্তাহিক কাজের লক্ষ্য ও অগ্রগতি দেখুন।",0,"[]","","form",1,12],
+      ["leader","👑","Leadership","লিডারশিপ প্রোগ্রামে আবেদন জমা দিন।",0,JSON.stringify(["আবেদনের বিবরণ","অভিজ্ঞতা"]),"রেফারেল বা আয়ের কোনো নিশ্চয়তা দেওয়া হয় না।","form",1,13],
+      ["gift","🎁","Gift Code","অ্যাডমিন-প্রদত্ত গিফট কোড ব্যবহার করুন।",0,"[]","","gift",1,14],
+      ["bestref","🏆","Best Referral Board","রেফারেল বোর্ড ও পরিসংখ্যান দেখুন।",0,"[]","","form",1,15],
+      ["monthlysalary","💼","Monthly Salary","মাসিক কাজের রিভিউ/স্টেটমেন্টের জন্য আবেদন করুন।",0,JSON.stringify(["মাস/সময়কাল","কাজের রেফারেন্স","বিবরণ"]),"যোগ্যতা ও অনুমোদন সাপেক্ষে; কোনো আয়ের নিশ্চয়তা নয়।","form",1,16],
+      ["digitalservice","🧩","Digital Service","ডিজিটাল সার্ভিসের কাজের অনুরোধ জমা দিন।",0,JSON.stringify(["সেবার ধরন","কাজের বিবরণ","রেফারেন্স লিংক"]),"শুধু বৈধ ও অনুমোদিত কাজ জমা দিন।","form",1,17],
+      ["admarketing","📢","Ad Marketing","বিজ্ঞাপন ডিজাইন/মার্কেটিং কাজের অনুরোধ দিন।",0,JSON.stringify(["ক্যাম্পেইনের ধরন","ল্যান্ডিং পেজ/লিংক","বিবরণ"]),"প্রতারণামূলক বিজ্ঞাপন বা স্প্যাম নয়।","form",1,18],
+      ["spin","🎡","Spin Bonus","অ্যাডমিন চালু করলে স্পিন বোনাসের নিয়ম দেখুন।",0,"[]","","form",1,19],
+      ["quran","🕌","Quran","কুরআন শিক্ষা ও শেখার উপকরণ দেখুন।",0,"[]","","form",1,20]
+    ];
+    for (const x of catalog) {
+      await db.prepare("INSERT OR IGNORE INTO projects(key,emoji,title,descr,rate,fields,note,kind,on_,ord) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(...x).run();
+      await db.prepare("UPDATE projects SET emoji=?,title=?,descr=?,fields=?,note=?,kind=?,on_=1,ord=? WHERE key=?").bind(x[1],x[2],x[3],x[5],x[6],x[7],x[9],x[0]).run();
+    }
+    await db.prepare("INSERT INTO settings(k,v) VALUES('sfgb_catalog20_v1','1')").run();
+  }
   ready = true;
 }
 let SC = { t: 0, v: null };
