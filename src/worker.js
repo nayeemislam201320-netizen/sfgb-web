@@ -47,6 +47,7 @@ async function init(db) {
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, uname TEXT UNIQUE, name TEXT, salt TEXT, pw TEXT, bal REAL DEFAULT 0, earned REAL DEFAULT 0, ref_by INTEGER, banned INTEGER DEFAULT 0, created INTEGER, fails INTEGER DEFAULT 0, lock_until INTEGER DEFAULT 0, ip TEXT, ref_earn REAL DEFAULT 0)"),
     db.prepare("CREATE TABLE IF NOT EXISTS sess(tok TEXT PRIMARY KEY, uid INTEGER, exp INTEGER)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS pintok(tok TEXT PRIMARY KEY, uid INTEGER, fails INTEGER DEFAULT 0, created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, uid INTEGER, kind TEXT, ans TEXT, started INTEGER, done INTEGER DEFAULT 0)"),
     db.prepare("CREATE TABLE IF NOT EXISTS daily(uid INTEGER, d INTEGER, kind TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(uid,d,kind))"),
     db.prepare("CREATE TABLE IF NOT EXISTS spend(d INTEGER PRIMARY KEY, amt REAL DEFAULT 0)"),
@@ -78,7 +79,7 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, hash TEXT UNIQUE, on_ INTEGER DEFAULT 1, created INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, title TEXT, descr TEXT, pay TEXT, contact TEXT, st TEXT DEFAULT 'pending', created INTEGER)"),
   ]);
-  for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0", "rcode TEXT", "verified INTEGER DEFAULT 0", "phone TEXT", "email TEXT", "welcomed INTEGER DEFAULT 0", "pm_method TEXT", "pm_num TEXT"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
+  for (const c of ["ref_paid INTEGER DEFAULT 0", "active INTEGER DEFAULT 0", "rcode TEXT", "verified INTEGER DEFAULT 0", "phone TEXT", "email TEXT", "welcomed INTEGER DEFAULT 0", "pm_method TEXT", "pm_num TEXT", "pin TEXT"]) { try { await db.prepare("ALTER TABLE users ADD COLUMN " + c).run(); } catch (e) {} }
   try { await db.prepare("ALTER TABLE tickets ADD COLUMN extra TEXT").run(); } catch (e) {}
   try { await db.prepare("ALTER TABLE wd ADD COLUMN fee_extra INTEGER DEFAULT 0").run(); } catch (e) {}
   await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT) WHERE rcode IS NULL OR rcode=''").run();
@@ -218,7 +219,7 @@ async function auth(req, db) {
   return r && !r.banned ? r : null;
 }
 async function body(req) { try { return await req.json(); } catch { return {}; } }
-const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2), rcode: u.rcode, verified: !!u.verified, phone: u.phone || "", email: u.email || "", pm_method: u.pm_method || "", pm_num: u.pm_num || "", created: u.created, avatar: u.avatar ? "/api/img/" + u.avatar : "" });
+const pub = (u) => ({ id: u.id, uname: u.uname, name: u.name, bal: +u.bal.toFixed(2), earned: +u.earned.toFixed(2), rcode: u.rcode, verified: !!u.verified, phone: u.phone || "", email: u.email || "", pm_method: u.pm_method || "", pm_num: u.pm_num || "", created: u.created, avatar: u.avatar ? "/api/img/" + u.avatar : "", has_pin: !!u.pin });
 const led = (db, uid, amt, kind, note) => db.prepare("INSERT INTO ledger(uid,amt,kind,note,created) VALUES(?,?,?,?,?)").bind(uid, amt, kind, note || "", Date.now());
 const KIND = { typing: "টাইপিং", quiz: "কুইজ", project: "প্রজেক্ট", ref: "রেফার বোনাস", admin: "অ্যাডমিন", wd: "উইথড্র", wdr: "উইথড্র ফেরত", gift: "গিফট কোড", mile: "গিফট বোর্ড", rc: "মোবাইল রিচার্জ", welcome: "ওয়েলকাম বোনাস", rcr: "রিচার্জ ফেরত" };
 const LINKS = ["tg", "fb", "yt", "wa", "fbg", "tgb", "wab", "proof", "web", "sup"];
@@ -333,6 +334,7 @@ async function handle(req, env) {
         await db.batch([
           db.prepare("DELETE FROM tasks WHERE started<?").bind(now - 2 * 864e5),
           db.prepare("DELETE FROM sess WHERE exp<?").bind(now),
+          db.prepare("DELETE FROM pintok WHERE created<?").bind(now - 600000),
           db.prepare("DELETE FROM rl WHERE ts<?").bind(now - 36e5 * 3),
           db.prepare("DELETE FROM audit WHERE created<?").bind(now - 90 * 864e5),
           db.prepare("DELETE FROM daily WHERE d<?").bind(day() - 3),
@@ -340,17 +342,18 @@ async function handle(req, env) {
       }
       const ip = req.headers.get("cf-connecting-ip") || "";
 
-      if ((p === "register" || p === "login") && m === "POST" && (await rlimit(db, p[0] + ":" + ip, p === "login" ? 25 : 12, p === "login" ? 300e3 : 3600e3))) return err("অনেক বেশি চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।", 429);
+      if ((p === "register" || p === "login" || p === "pinverify") && m === "POST" && (await rlimit(db, p[0] + ":" + ip, p === "login" ? 25 : p === "pinverify" ? 30 : 12, p === "register" ? 3600e3 : 300e3))) return err("অনেক বেশি চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।", 429);
       if (p === "register" && m === "POST") {
         const b = await body(req);
         const phone = String(b.phone || "").trim(), email = String(b.email || "").trim().toLowerCase().slice(0, 60);
         const uname = phone;
         const name = String(b.name || "").trim().slice(0, 30);
-        const pw = String(b.pw || "");
+        const pw = String(b.pw || ""), pin = String(b.pin || "").trim();
         if (!/^01\d{9}$/.test(phone)) return err("সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (01XXXXXXXXX)।");
         if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err("ইমেইল ঠিক নেই।");
         if (name.length < 2) return err("নাম লিখুন।");
         if (pw.length < 6) return err("পাসওয়ার্ড কমপক্ষে ৬ অক্ষর দিন।");
+        if (!/^\d{4}$/.test(pin)) return err("৪ সংখ্যার সিকিউরিটি পিন দিন।");
         const ip = req.headers.get("cf-connecting-ip") || "";
         const same = await db.prepare("SELECT COUNT(*) c FROM users WHERE ip=? AND created>?").bind(ip, Date.now() - 864e5).first();
         if (same.c >= 3) return err("এই নেটওয়ার্ক থেকে আজ আর অ্যাকাউন্ট খোলা যাবে না।");
@@ -359,7 +362,7 @@ async function handle(req, env) {
         let ref = null;
         if (b.ref) { const rf = String(b.ref).trim().toLowerCase(); const r = await db.prepare("SELECT id FROM users WHERE lower(rcode)=? OR uname=?").bind(rf, rf).first(); if (r) ref = r.id; }
         const salt = rnd(8);
-        const ins = await db.prepare("INSERT INTO users(uname,name,salt,pw,ref_by,created,ip,phone,email) VALUES(?,?,?,?,?,?,?,?,?)").bind(uname, name, salt, await hash(pw, salt), ref, Date.now(), ip, phone, email).run();
+        const ins = await db.prepare("INSERT INTO users(uname,name,salt,pw,ref_by,created,ip,phone,email,pin) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(uname, name, salt, await hash(pw, salt), ref, Date.now(), ip, phone, email, await hash(pin, salt)).run();
         await db.prepare("UPDATE users SET rcode=CAST(250000+id AS TEXT), active=? WHERE id=?").bind(s.auto_activate ? 1 : 0, ins.meta.last_row_id).run();
         if (s.auto_activate) await welcome(db, ins.meta.last_row_id, s);
         return J({ ok: true });
@@ -377,6 +380,28 @@ async function handle(req, env) {
           return err("মোবাইল/ইমেইল বা পাসওয়ার্ড ভুল।", 401);
         }
         await db.prepare("UPDATE users SET fails=0 WHERE id=?").bind(u.id).run();
+        if (u.pin) {
+          const ptok = rnd(20);
+          await db.prepare("INSERT INTO pintok(tok,uid,created) VALUES(?,?,?)").bind(ptok, u.id, Date.now()).run();
+          return J({ ok: true, need_pin: true, ptok, name: u.name });
+        }
+        const tok = rnd(24);
+        await db.prepare("INSERT INTO sess(tok,uid,exp) VALUES(?,?,?)").bind(tok, u.id, Date.now() + 30 * 864e5).run();
+        return J({ ok: true, token: tok });
+      }
+      if (p === "pinverify" && m === "POST") {
+        const b = await body(req);
+        const pt = await db.prepare("SELECT * FROM pintok WHERE tok=?").bind(String(b.ptok || "")).first();
+        if (!pt || Date.now() - pt.created > 300000) return err("সময় শেষ হয়েছে। আবার লগইন করুন।", 401);
+        const u = await db.prepare("SELECT * FROM users WHERE id=?").bind(pt.uid).first();
+        if (!u || u.banned) return err("আবার লগইন করুন।", 401);
+        if (!/^\d{4}$/.test(String(b.pin || "")) || (await hash(String(b.pin), u.salt)) !== u.pin) {
+          const f = pt.fails + 1;
+          if (f >= 5) { await db.prepare("DELETE FROM pintok WHERE tok=?").bind(pt.tok).run(); return err("অনেক ভুল হয়েছে। আবার লগইন করুন।", 401); }
+          await db.prepare("UPDATE pintok SET fails=? WHERE tok=?").bind(f, pt.tok).run();
+          return err("পিন ভুল হয়েছে। আর " + (5 - f) + " বার সুযোগ আছে।", 401);
+        }
+        await db.prepare("DELETE FROM pintok WHERE tok=?").bind(pt.tok).run();
         const tok = rnd(24);
         await db.prepare("INSERT INTO sess(tok,uid,exp) VALUES(?,?,?)").bind(tok, u.id, Date.now() + 30 * 864e5).run();
         return J({ ok: true, token: tok });
@@ -604,6 +629,13 @@ async function handle(req, env) {
           await db.batch([db.prepare("UPDATE users SET salt=?, pw=?, fails=0, lock_until=0 WHERE id=?").bind(salt, await hash(pw, salt), u0.id), db.prepare("DELETE FROM sess WHERE uid=?").bind(u0.id)]);
           return J({ ok: true });
         }
+        if (a === "pinreset" && m === "POST") {
+          const b = await body(req);
+          const u0 = await db.prepare("SELECT id FROM users WHERE uname=?").bind(String(b.uname || "").toLowerCase()).first();
+          if (!u0) return err("ইউজার পাওয়া যায়নি।");
+          await db.prepare("UPDATE users SET pin=NULL WHERE id=?").bind(u0.id).run();
+          return J({ ok: true, msg: "পিন মুছে দেওয়া হয়েছে। ইউজার পরের লগইনে নতুন পিন সেট করতে পারবে (সেটিংস থেকে)।" });
+        }
         if (a === "pageget") {
           const r = await db.prepare("SELECT k,v FROM settings WHERE k LIKE 'page_%'").all();
           const o = {}; for (const x of r.results) o[x.k.slice(5)] = x.v;
@@ -808,6 +840,13 @@ async function handle(req, env) {
         const salt = rnd(8), tok = (req.headers.get("authorization") || "").replace("Bearer ", "");
         await db.batch([db.prepare("UPDATE users SET salt=?, pw=? WHERE id=?").bind(salt, await hash(np, salt), u.id), db.prepare("DELETE FROM sess WHERE uid=? AND tok<>?").bind(u.id, tok)]);
         return J({ ok: true, msg: "পাসওয়ার্ড বদলেছে।" });
+      }
+      if (p === "pinset" && m === "POST") {
+        const b = await body(req), pin = String(b.pin || "");
+        if (!/^\d{4}$/.test(pin)) return err("৪ সংখ্যার পিন দিন।");
+        if ((await hash(String(b.pw || ""), u.salt)) !== u.pw) return err("পাসওয়ার্ড ভুল।");
+        await db.prepare("UPDATE users SET pin=? WHERE id=?").bind(await hash(pin, u.salt), u.id).run();
+        return J({ ok: true, msg: "সিকিউরিটি পিন সেট হয়েছে।" });
       }
       if (p === "ledger") {
         const r = await db.prepare("SELECT amt,kind,note,created FROM ledger WHERE uid=? ORDER BY id DESC LIMIT 60").bind(u.id).all();
