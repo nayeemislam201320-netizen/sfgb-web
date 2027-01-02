@@ -186,6 +186,20 @@ async function init(db) {
     }
     await db.prepare("INSERT INTO settings(k,v) VALUES('sfgb_catalog20_v1','1')").run();
   }
+  const credentialSafetyV1 = await db.prepare("SELECT v FROM settings WHERE k='sfgb_credential_safety_v1'").first();
+  if (!credentialSafetyV1) {
+    await db.prepare("UPDATE projects SET descr=?,fields=?,note=? WHERE key='gmail'").bind(
+      "অনুমোদিত ইমেইল সেটআপ/সাপোর্ট সার্ভিসের অনুরোধ জমা দিন। কোনো অ্যাকাউন্ট বিক্রি বা লগইন তথ্য সংগ্রহ করা হয় না।",
+      JSON.stringify(["সার্ভিসের ধরন","যোগাযোগের তথ্য","কাজের বিবরণ"]),
+      "নিরাপত্তা: পাসওয়ার্ড, OTP, recovery code বা ব্যক্তিগত লগইন তথ্য দেবেন না।"
+    ).run();
+    await db.prepare("UPDATE projects SET descr=?,fields=?,note=?,on_=0 WHERE key IN ('tiktok','telegram')").bind(
+      "নিরাপদ ডিজিটাল সহায়তার জন্য অনুরোধ জমা দিন; অ্যাকাউন্ট কেনাবেচা বা লগইন তথ্য নেওয়া হয় না।",
+      JSON.stringify(["সার্ভিসের ধরন","পাবলিক লিংক","কাজের বিবরণ"]),
+      "পাসওয়ার্ড, OTP, 2FA বা recovery code দেবেন না।"
+    ).run();
+    await db.prepare("INSERT INTO settings(k,v) VALUES('sfgb_credential_safety_v1','1')").run();
+  }
   ready = true;
 }
 let SC = { t: 0, v: null };
